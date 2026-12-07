@@ -30,7 +30,7 @@ cp volume-cartographer/libs/scrollcodec/integrations/vc3d/utils/src/scrollcodec_
 ```
 
 ### 3. Apply the Codec Registration Patch
-Review and apply `vc3d_scrollcodec.patch` against `ScrollPrize/villa`:
+Review and merge `vc3d_scrollcodec.patch` (a reference unified diff aligned with `ScrollPrize/villa` PR #1704's structure; verify line offsets against current `main` when merging) into `ScrollPrize/villa`:
 - `volume-cartographer/CMakeLists.txt`: adds `libs/scrollcodec` subdirectory
 - `volume-cartographer/utils/CMakeLists.txt`: compiles `src/scrollcodec_codec.cpp` and links `scrollcodec_static`
 - `volume-cartographer/core/src/VcDataset.cpp`: adds `CompressorId::ScrollCodec`, wires `decompressBytesInto` -> `utils::scrollcodec_decode_into`, parses Zarr v3 `"name": "scrollcodec"` metadata (`mode`, `q`), and adds `"scrollcodec"` to `buildZarrCodecRegistry`

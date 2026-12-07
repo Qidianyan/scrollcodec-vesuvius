@@ -1,5 +1,6 @@
 CXX ?= clang++
 CC  ?= clang
+BUILD ?= build
 UNAME_S := $(shell uname -s)
 
 ZSTD_CFLAGS := $(shell pkg-config --cflags libzstd 2>/dev/null || echo -I/opt/homebrew/opt/zstd/include)
@@ -10,20 +11,18 @@ ifeq ($(UNAME_S),Darwin)
   SHFLAGS := -dynamiclib -Wl,-install_name,@rpath/libscrollcodec.dylib
   RPATH_FLAG := -Wl,-rpath,@executable_path
   ARCH_FLAGS := -mcpu=native
-  SONAME_LINK :=
+  SONAME_LINK =
 else
   SHLIB := libscrollcodec.so
   SHFLAGS := -shared -Wl,-soname,libscrollcodec.so.2
   RPATH_FLAG := -Wl,-rpath,'$$ORIGIN'
   ARCH_FLAGS := -march=native
-  SONAME_LINK := && ln -sf libscrollcodec.so $(BUILD)/libscrollcodec.so.2
+  SONAME_LINK = && ln -sf libscrollcodec.so $(BUILD)/libscrollcodec.so.2
 endif
 
 CXXFLAGS := -O3 -std=c++20 $(ARCH_FLAGS) -Wall -Wextra -Iinclude $(ZSTD_CFLAGS)
 CFLAGS   := -O3 -std=c23 $(ARCH_FLAGS) -Wno-unused-function
 SANFLAGS := -O1 -g -std=c++20 -Wall -Wextra -Iinclude $(ZSTD_CFLAGS) -fsanitize=address,undefined -fno-omit-frame-pointer
-
-BUILD := build
 
 .PHONY: all test test-asan test-vc3d-shim clean
 

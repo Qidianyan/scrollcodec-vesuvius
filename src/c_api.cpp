@@ -1,4 +1,6 @@
+#if !defined(SCROLLCODEC_STATIC) && !defined(SCROLLCODEC_BUILDING_SHARED)
 #define SCROLLCODEC_BUILDING_SHARED 1
+#endif
 #include "scrollcodec_c.h"
 #include "scrollcodec/scrollcodec.hpp"
 #include <cmath>

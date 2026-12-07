@@ -47,7 +47,18 @@ class ScrollCodec:
             raise ValueError(f"Unsupported mode {mode!r}; expected one of {sorted(MODE_MAP)}")
         self.mode_name = "lbt32" if mode == "lossy" else mode
         self.mode_id = MODE_MAP[mode]
-        self.q = 0.0 if self.mode_id == MODE_LOSSLESS else (float(q) if float(q) > 0.0 else 8.0)
+        qf = float(q)
+        if self.mode_id == MODE_LOSSLESS:
+            if qf < 0.0:
+                raise ValueError(f"Lossless ScrollCodec requires q >= 0, got {q!r}")
+            self.q = 0.0
+        else:
+            if qf == 0.0:
+                self.q = 8.0
+            elif 0.5 <= qf <= 255.0:
+                self.q = qf
+            else:
+                raise ValueError(f"Lossy ScrollCodec requires q in [0.5, 255.0], got {q!r}")
         self._lib_path = lib_path
         self._lib = load_library(lib_path)
 

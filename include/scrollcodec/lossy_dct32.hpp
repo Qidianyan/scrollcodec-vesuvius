@@ -149,9 +149,8 @@ inline void dct32_inv_1d_sparse(const float * __restrict in, float * __restrict 
     }
 }
 
-inline void dct32_fwd_3d(float * __restrict blk) noexcept {
+inline void dct32_fwd_3d(float * __restrict blk, float * __restrict tmp) noexcept {
     const auto &T = dct32_tables();
-    float tmp[kDct32Vol];
     for (int z = 0; z < 32; ++z)
         for (int y = 0; y < 32; ++y)
             dct32_fwd_1d(blk + (z * 32 + y) * 32, tmp + (z * 32 + y) * 32);
@@ -192,7 +191,7 @@ inline void dct32_fwd_3d(float * __restrict blk) noexcept {
             }
         }
     }
-    std::memcpy(blk, tmp, sizeof(tmp));
+    std::memcpy(blk, tmp, static_cast<size_t>(kDct32Vol) * sizeof(float));
 }
 
 inline void dct32_inv_3d_sparse(float * __restrict blk,
@@ -417,7 +416,10 @@ inline bool lossy_dct32_encode_payload(const uint8_t *src, float q, bool use_lbt
         int32_t qv[64];
     };
     std::vector<std::vector<ActiveCg>> blk_cgs(kDct32Blocks);
-    float blk[kDct32Vol];
+    std::unique_ptr<float[]> blk_buf(new float[kDct32Vol]);
+    std::unique_ptr<float[]> tmp_buf(new float[kDct32Vol]);
+    float *blk = blk_buf.get();
+    float *tmp = tmp_buf.get();
 
     for (int bz = 0; bz < 4; ++bz) {
         for (int by = 0; by < 4; ++by) {
@@ -430,7 +432,7 @@ inline bool lossy_dct32_encode_payload(const uint8_t *src, float q, bool use_lbt
                                     32 * sizeof(float));
                     }
                 }
-                dct32_fwd_3d(blk);
+                dct32_fwd_3d(blk, tmp);
                 dc_grid[bz][by][bx] = static_cast<int32_t>(std::round(blk[0] / dc_step));
 
                 for (int ci = 0; ci < kNumCg; ++ci) {
@@ -658,8 +660,10 @@ inline bool lossy_dct32_decode_payload(const uint8_t *data, size_t len, uint8_t 
     if (use_lbt) vol.reset(new float[kChunkVoxels]);
 
     int32_t dc_grid[4][4][4]{};
-    alignas(64) float blk[kDct32Vol];
-    alignas(64) float out_blk[kDct32Vol];
+    std::unique_ptr<float[]> blk_buf(new float[kDct32Vol]);
+    std::unique_ptr<float[]> out_blk_buf(new float[kDct32Vol]);
+    float *blk = blk_buf.get();
+    float *out_blk = out_blk_buf.get();
     uint8_t row_max_w[32][32];
 
     for (int bz = 0; bz < 4; ++bz) {

@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     env:
       OMP_NUM_THREADS: "1"
@@ -31,6 +31,12 @@ jobs:
         run: |
           brew install cmake pkg-config zstd
 
+      - name: Verify default Makefile Linux build & SONAME symlink (clang++ & g++)
+        if: runner.os == 'Linux'
+        run: |
+          make -j1 all && make -j1 test && make -j1 clean
+          make -j1 CXX=g++ CC=gcc all && make -j1 test && make -j1 clean
+
       - name: Configure & build C++20 shared library, CLI, and C++ tests (CMake)
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -39,12 +45,6 @@ jobs:
       - name: Run CTest C++ unit, thread-safety, VC3D shim & fuzz suite
         run: |
           ctest --test-dir build --output-on-failure
-
-      - name: Verify Makefile Linux build & SONAME symlink (g++ & clang++)
-        if: runner.os == 'Linux'
-        run: |
-          make -j1 BUILD=build-make CXX=g++ CC=gcc all test
-          rm -rf build-make
 
       - name: Set up Python 3.12 + Zarr v3
         uses: actions/setup-python@v5
