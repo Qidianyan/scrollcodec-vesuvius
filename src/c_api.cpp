@@ -1,0 +1,129 @@
+#define SCROLLCODEC_BUILDING_SHARED 1
+#include "scrollcodec_c.h"
+#include "scrollcodec/scrollcodec.hpp"
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <vector>
+
+extern "C" {
+
+const char *scrollcodec_version(void) {
+    return SCROLLCODEC_VERSION_STRING;
+}
+
+uint32_t scrollcodec_version_number(void) {
+    return (SCROLLCODEC_VERSION_MAJOR << 16) |
+           (SCROLLCODEC_VERSION_MINOR << 8) |
+           SCROLLCODEC_VERSION_PATCH;
+}
+
+size_t scrollcodec_max_encoded_size(void) {
+    return static_cast<size_t>(SCROLLCODEC_MAX_ENCODED_SIZE);
+}
+
+const char *scrollcodec_strerror(int status) {
+    switch (status) {
+        case SCROLLCODEC_OK:                      return "ok";
+        case SCROLLCODEC_ERR_NULL_ARG:            return "null pointer argument";
+        case SCROLLCODEC_ERR_INVALID_SIZE:        return "invalid input voxel length (expected 2,097,152 bytes for 128^3 uint8)";
+        case SCROLLCODEC_ERR_INVALID_MODE:        return "invalid codec mode (expected 0..4)";
+        case SCROLLCODEC_ERR_INVALID_Q:           return "invalid quality parameter q (expected 0 for lossless or [0.5, 255.0] for lossy)";
+        case SCROLLCODEC_ERR_BUFFER_TOO_SMALL:    return "output buffer capacity too small";
+        case SCROLLCODEC_ERR_INVALID_HEADER:      return "invalid SC3D frame header or chunk dimension";
+        case SCROLLCODEC_ERR_UNSUPPORTED_VERSION: return "unsupported SC3D frame format version";
+        case SCROLLCODEC_ERR_CHECKSUM_MISMATCH:   return "SC3D payload FNV-1a checksum mismatch (corrupted frame)";
+        case SCROLLCODEC_ERR_CORRUPT_STREAM:      return "corrupt or truncated SC3D bitstream payload";
+        case SCROLLCODEC_ERR_INTERNAL:            return "internal encoder/decoder error";
+        default:                                  return "unknown scrollcodec error";
+    }
+}
+
+int scrollcodec_inspect_frame(const uint8_t *frame,
+                              size_t frame_len,
+                              int verify_checksum,
+                              scrollcodec_frame_info_t *out_info) {
+    if (!frame) return SCROLLCODEC_ERR_NULL_ARG;
+    try {
+        sc::FrameHeaderInfo info{};
+        sc::DecodeStatus st = sc::inspect_frame(frame, frame_len, verify_checksum != 0, &info);
+        if (st != sc::DecodeStatus::Ok) return static_cast<int>(st);
+        if (out_info) {
+            out_info->version = info.version;
+            out_info->mode = info.mode;
+            out_info->chunk_dim = info.chunk_dim;
+            out_info->checksum_fnv1a = info.checksum_fnv1a;
+            out_info->payload_bytes = info.payload_bytes;
+        }
+        return SCROLLCODEC_OK;
+    } catch (...) {
+        return SCROLLCODEC_ERR_INTERNAL;
+    }
+}
+
+int scrollcodec_encode_128(const uint8_t *src_voxels,
+                           size_t src_len,
+                           uint8_t mode,
+                           float q,
+                           uint8_t *dst_buf,
+                           size_t dst_cap,
+                           size_t *out_len) {
+    if (!src_voxels || !out_len) return SCROLLCODEC_ERR_NULL_ARG;
+    if (src_len != sc::kChunkVoxels) return SCROLLCODEC_ERR_INVALID_SIZE;
+    if (mode > static_cast<uint8_t>(sc::CodecMode::LossyLBT32)) {
+        return SCROLLCODEC_ERR_INVALID_MODE;
+    }
+    if (!std::isfinite(q)) return SCROLLCODEC_ERR_INVALID_Q;
+    if (mode == static_cast<uint8_t>(sc::CodecMode::Lossless)) {
+        if (q < 0.0f) return SCROLLCODEC_ERR_INVALID_Q;
+        q = 0.0f;
+    } else {
+        if (q < 0.5f || q > 255.0f) return SCROLLCODEC_ERR_INVALID_Q;
+    }
+    if (!dst_buf && dst_cap > 0) return SCROLLCODEC_ERR_NULL_ARG;
+
+    try {
+        std::vector<uint8_t> frame;
+        if (!sc::encode_chunk(src_voxels, static_cast<sc::CodecMode>(mode), q, frame)) {
+            return SCROLLCODEC_ERR_INTERNAL;
+        }
+        *out_len = frame.size();
+        if (!dst_buf || frame.size() > dst_cap) {
+            return SCROLLCODEC_ERR_BUFFER_TOO_SMALL;
+        }
+        std::memcpy(dst_buf, frame.data(), frame.size());
+        return SCROLLCODEC_OK;
+    } catch (...) {
+        return SCROLLCODEC_ERR_INTERNAL;
+    }
+}
+
+int scrollcodec_decode_128(const uint8_t *frame,
+                           size_t frame_len,
+                           uint8_t *dst_voxels,
+                           size_t dst_cap) {
+    if (!frame || !dst_voxels) return SCROLLCODEC_ERR_NULL_ARG;
+    if (dst_cap < sc::kChunkVoxels) return SCROLLCODEC_ERR_BUFFER_TOO_SMALL;
+    try {
+        sc::DecodeStatus st = sc::decode_chunk_ex(frame, frame_len, dst_voxels);
+        return static_cast<int>(st);
+    } catch (...) {
+        return SCROLLCODEC_ERR_INTERNAL;
+    }
+}
+
+int sc_encode_chunk(const uint8_t *src, uint8_t mode, float q,
+                    uint8_t *dst, size_t dst_cap, size_t *out_len) {
+    if (!src || !dst || !out_len) return SCROLLCODEC_ERR_NULL_ARG;
+    if (mode != static_cast<uint8_t>(sc::CodecMode::Lossless) && q == 0.0f) {
+        mode = static_cast<uint8_t>(sc::CodecMode::Lossless);
+    }
+    return scrollcodec_encode_128(src, sc::kChunkVoxels, mode, q, dst, dst_cap, out_len);
+}
+
+int sc_decode_chunk(const uint8_t *frame, size_t frame_len, uint8_t *dst, size_t dst_cap) {
+    return scrollcodec_decode_128(frame, frame_len, dst, dst_cap);
+}
+
+} // extern "C"

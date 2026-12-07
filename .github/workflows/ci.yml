@@ -1,0 +1,82 @@
+name: ScrollCodec CI (C++20, ASan/UBSan & Zarr v3)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      OMP_NUM_THREADS: "1"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install system dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake pkg-config libzstd-dev g++
+
+      - name: Install system dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install cmake pkg-config zstd
+
+      - name: Configure & build C++20 shared library, CLI, and C++ tests (CMake)
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel 2
+
+      - name: Run CTest C++ unit, thread-safety, VC3D shim & fuzz suite
+        run: |
+          ctest --test-dir build --output-on-failure
+
+      - name: Set up Python 3.12 + Zarr v3
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install scrollcodec-zarr with Zarr v3 & run pytest
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "numpy>=1.24" "zarr>=3.0.0" "pytest>=8.0"
+          python -m pip install --no-deps -e ./python
+          pytest -q -W error tests/test_scrollcodec.py
+
+      - name: Run single-thread heldout benchmark & strict artifact validator
+        run: |
+          ./build/scrollcodec bench --corpus heldout --q 8 --reps 1 --no-ablate --json build/heldout_ci.json
+          python tests/validate_artifact.py build/heldout_ci.json
+
+  sanitizers-linux:
+    runs-on: ubuntu-latest
+    env:
+      OMP_NUM_THREADS: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install clang & libzstd
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake pkg-config libzstd-dev clang
+
+      - name: Build & run ASan + UBSan fuzz safety suite
+        env:
+          CC: clang
+          CXX: clang++
+          ASAN_OPTIONS: "detect_leaks=1:halt_on_error=1"
+          UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1"
+        run: |
+          cmake -S . -B build-san -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSCROLLCODEC_ENABLE_SANITIZERS=ON -DSCROLLCODEC_BUILD_CLI=OFF
+          cmake --build build-san --parallel 2
+          ctest --test-dir build-san --output-on-failure

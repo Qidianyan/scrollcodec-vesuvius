@@ -1,0 +1,33 @@
+# Build artifacts & compiled binaries (NEVER commit binaries to git)
+build/
+build-*/
+*.o
+*.a
+*.so
+*.so.*
+*.dylib
+*.dll
+*.exe
+
+# Benchmark & raw volume dumps
+*.u8
+*.raw
+*.sc3d
+*.scar
+*.zarr/
+build/*.json
+
+# Python / packaging caches
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+dist/
+*.egg
+
+# OS / Editor
+.DS_Store
+.vscode/
+.idea/
+*.swp
