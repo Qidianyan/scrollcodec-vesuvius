@@ -10,6 +10,8 @@
 #include <vector>
 #if defined(__ARM_NEON) || defined(__aarch64__)
 #include <arm_neon.h>
+#elif defined(__AVX2__)
+#include <immintrin.h>
 #endif
 
 namespace sc {
@@ -265,6 +267,38 @@ inline void precompute_ols_row16(const uint8_t * __restrict vol,
     vst1q_s32(out16 + 4,  a1);
     vst1q_s32(out16 + 8,  a2);
     vst1q_s32(out16 + 12, a3);
+#elif defined(__AVX2__)
+    __m256i a0 = _mm256_set1_epi32(bias);
+    __m256i a1 = a0;
+    auto mac_pair = [&](const uint8_t *pa, int16_t wa, const uint8_t *pb, int16_t wb) noexcept {
+        __m128i ua = _mm_loadu_si128(reinterpret_cast<const __m128i *>(pa));
+        __m128i ub = _mm_loadu_si128(reinterpret_cast<const __m128i *>(pb));
+        __m128i lo_pair_u8 = _mm_unpacklo_epi8(ua, ub);
+        __m128i hi_pair_u8 = _mm_unpackhi_epi8(ua, ub);
+        __m256i lo_pair_i16 = _mm256_cvtepu8_epi16(lo_pair_u8);
+        __m256i hi_pair_i16 = _mm256_cvtepu8_epi16(hi_pair_u8);
+        uint32_t wpair = static_cast<uint32_t>(static_cast<uint16_t>(wa)) |
+                         (static_cast<uint32_t>(static_cast<uint16_t>(wb)) << 16);
+        __m256i vw = _mm256_set1_epi32(static_cast<int>(wpair));
+        a0 = _mm256_add_epi32(a0, _mm256_madd_epi16(lo_pair_i16, vw));
+        a1 = _mm256_add_epi32(a1, _mm256_madd_epi16(hi_pair_i16, vw));
+    };
+    mac_pair(p_ym1 - 1,     w[2],  p_ym1,         w[3]);
+    mac_pair(p_ym1 + 1,     w[4],  p_ym2,         w[5]);
+    mac_pair(p_zm1_ym1 - 1, w[6],  p_zm1_ym1,     w[7]);
+    mac_pair(p_zm1 - 1,     w[8],  p_zm1,         w[9]);
+    mac_pair(p_zm1 + 1,     w[10], p_zm1_yp1,     w[11]);
+    // Final 11th tap (p_zm2, w[12])
+    {
+        __m128i u = _mm_loadu_si128(reinterpret_cast<const __m128i *>(p_zm2));
+        __m256i v0 = _mm256_cvtepu8_epi32(u);
+        __m256i v1 = _mm256_cvtepu8_epi32(_mm_srli_si128(u, 8));
+        __m256i vw = _mm256_set1_epi32(static_cast<int32_t>(w[12]));
+        a0 = _mm256_add_epi32(a0, _mm256_mullo_epi32(v0, vw));
+        a1 = _mm256_add_epi32(a1, _mm256_mullo_epi32(v1, vw));
+    }
+    _mm256_storeu_si256(reinterpret_cast<__m256i *>(out16 + 0), a0);
+    _mm256_storeu_si256(reinterpret_cast<__m256i *>(out16 + 8), a1);
 #else
     const int32_t w2 = w[2], w3 = w[3], w4 = w[4], w5 = w[5];
     const int32_t w6 = w[6], w7 = w[7], w8 = w[8], w9 = w[9];
