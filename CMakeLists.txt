@@ -4,12 +4,16 @@ project(scrollcodec VERSION 2.0.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
-set(CMAKE_C_STANDARD 23)
-set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
-option(SCROLLCODEC_BUILD_TESTS "Build ScrollCodec C++ unit & fuzz tests" ON)
-option(SCROLLCODEC_BUILD_CLI "Build ScrollCodec benchmark & CLI tool" ON)
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    set(SCROLLCODEC_IS_TOP_LEVEL ON)
+else()
+    set(SCROLLCODEC_IS_TOP_LEVEL OFF)
+endif()
+
+option(SCROLLCODEC_BUILD_TESTS "Build ScrollCodec C++ unit & fuzz tests" ${SCROLLCODEC_IS_TOP_LEVEL})
+option(SCROLLCODEC_BUILD_CLI "Build ScrollCodec benchmark & CLI tool" ${SCROLLCODEC_IS_TOP_LEVEL})
 option(SCROLLCODEC_ENABLE_SANITIZERS "Enable ASan + UBSan for test builds" OFF)
 
 find_package(PkgConfig REQUIRED)
@@ -37,9 +41,10 @@ target_link_directories(scrollcodec_shared PUBLIC ${ZSTD_LIBRARY_DIRS})
 target_link_libraries(scrollcodec_shared PRIVATE ${ZSTD_LIBRARIES} m)
 target_compile_options(scrollcodec_shared PRIVATE -O3 -Wall -Wextra)
 
-# Static C ABI library for direct CMake embedding (e.g. VC3D)
+# Static C ABI library for direct CMake embedding (e.g., VC3D add_subdirectory)
 add_library(scrollcodec_static STATIC src/c_api.cpp)
 set_target_properties(scrollcodec_static PROPERTIES OUTPUT_NAME "scrollcodec_static")
+target_compile_definitions(scrollcodec_static PUBLIC SCROLLCODEC_STATIC=1)
 target_include_directories(scrollcodec_static
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -53,7 +58,7 @@ target_compile_options(scrollcodec_static PRIVATE -O3 -Wall -Wextra)
 
 if(SCROLLCODEC_BUILD_CLI)
     add_library(volcomp_ref STATIC src/volcomp_wrapper.c)
-    target_compile_options(volcomp_ref PRIVATE -O3 -Wno-unused-function)
+    target_compile_options(volcomp_ref PRIVATE -O3 -std=c23 -Wno-unused-function)
 
     add_executable(scrollcodec src/main.cpp)
     target_include_directories(scrollcodec PRIVATE include ${ZSTD_INCLUDE_DIRS})
@@ -69,12 +74,6 @@ if(SCROLLCODEC_BUILD_TESTS)
     target_link_directories(scrollcodec_tests PRIVATE ${ZSTD_LIBRARY_DIRS})
     target_link_libraries(scrollcodec_tests PRIVATE scrollcodec_shared Threads::Threads ${ZSTD_LIBRARIES} m)
     target_compile_options(scrollcodec_tests PRIVATE -O2 -Wall -Wextra)
-    if(SCROLLCODEC_ENABLE_SANITIZERS)
-        target_compile_options(scrollcodec_shared PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
-        target_link_options(scrollcodec_shared PRIVATE -fsanitize=address,undefined)
-        target_compile_options(scrollcodec_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
-        target_link_options(scrollcodec_tests PRIVATE -fsanitize=address,undefined)
-    endif()
     add_test(NAME scrollcodec_cpp_tests COMMAND scrollcodec_tests)
 
     add_executable(test_vc3d_shim
@@ -85,6 +84,13 @@ if(SCROLLCODEC_BUILD_TESTS)
     target_link_libraries(test_vc3d_shim PRIVATE scrollcodec_shared m)
     target_compile_options(test_vc3d_shim PRIVATE -O2 -Wall -Wextra)
     add_test(NAME scrollcodec_vc3d_shim COMMAND test_vc3d_shim)
+
+    if(SCROLLCODEC_ENABLE_SANITIZERS)
+        foreach(tgt scrollcodec_shared scrollcodec_tests test_vc3d_shim)
+            target_compile_options(${tgt} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+            target_link_options(${tgt} PRIVATE -fsanitize=address,undefined)
+        endforeach()
+    endif()
 endif()
 
 install(TARGETS scrollcodec_shared scrollcodec_static

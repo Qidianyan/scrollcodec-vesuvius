@@ -1,5 +1,5 @@
-CXX := clang++
-CC  := clang
+CXX ?= clang++
+CC  ?= clang
 UNAME_S := $(shell uname -s)
 
 ZSTD_CFLAGS := $(shell pkg-config --cflags libzstd 2>/dev/null || echo -I/opt/homebrew/opt/zstd/include)
@@ -10,11 +10,13 @@ ifeq ($(UNAME_S),Darwin)
   SHFLAGS := -dynamiclib -Wl,-install_name,@rpath/libscrollcodec.dylib
   RPATH_FLAG := -Wl,-rpath,@executable_path
   ARCH_FLAGS := -mcpu=native
+  SONAME_LINK :=
 else
   SHLIB := libscrollcodec.so
   SHFLAGS := -shared -Wl,-soname,libscrollcodec.so.2
   RPATH_FLAG := -Wl,-rpath,'$$ORIGIN'
   ARCH_FLAGS := -march=native
+  SONAME_LINK := && ln -sf libscrollcodec.so $(BUILD)/libscrollcodec.so.2
 endif
 
 CXXFLAGS := -O3 -std=c++20 $(ARCH_FLAGS) -Wall -Wextra -Iinclude $(ZSTD_CFLAGS)
@@ -37,7 +39,7 @@ $(BUILD)/scrollcodec: src/main.cpp $(BUILD)/volcomp_wrapper.o include/scrollcode
 	$(CXX) $(CXXFLAGS) src/main.cpp $(BUILD)/volcomp_wrapper.o -o $@ $(ZSTD_LIBS) -lm
 
 $(BUILD)/$(SHLIB): src/c_api.cpp include/scrollcodec_c.h include/scrollcodec/*.hpp | $(BUILD)
-	$(CXX) $(CXXFLAGS) -fPIC -fvisibility=hidden $(SHFLAGS) src/c_api.cpp -o $@ $(ZSTD_LIBS) -lm
+	$(CXX) $(CXXFLAGS) -fPIC -fvisibility=hidden $(SHFLAGS) src/c_api.cpp -o $@ $(ZSTD_LIBS) -lm $(SONAME_LINK)
 
 $(BUILD)/scrollcodec_tests: tests/test_scrollcodec_cpp.cpp $(BUILD)/$(SHLIB) include/scrollcodec_c.h include/scrollcodec/*.hpp | $(BUILD)
 	$(CXX) -O2 -std=c++20 -Wall -Wextra -Iinclude $(ZSTD_CFLAGS) tests/test_scrollcodec_cpp.cpp $(BUILD)/$(SHLIB) $(RPATH_FLAG) -lpthread $(ZSTD_LIBS) -lm -o $@

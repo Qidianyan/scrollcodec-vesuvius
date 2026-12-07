@@ -237,6 +237,17 @@ def test_zarr_v3_codec_metadata_roundtrip() -> None:
         c2 = ScrollCodecZarrV3.from_dict(d)
         assert c2 == c
 
+    # Reject wrong dtype (e.g. uint16 (64, 128, 128) = same 2 MiB byte length) & wrong shape
+    class _FakeGrid:
+        def __init__(self, cshape: tuple[int, ...]) -> None:
+            self.chunk_shape = cshape
+
+    c = ScrollCodecZarrV3(mode="lbt32", q=8.0)
+    with pytest.raises(ValueError, match="uint8"):
+        c.validate(shape=(64, 128, 128), dtype=np.dtype("uint16"), chunk_grid=_FakeGrid((64, 128, 128)))
+    with pytest.raises(ValueError, match="128, 128, 128"):
+        c.validate(shape=(64, 64, 64), dtype=np.dtype("uint8"), chunk_grid=_FakeGrid((64, 64, 64)))
+
 
 @pytest.mark.skipif(not HAS_ZARR_V3, reason="optional zarr>=3.0.0 not installed in current interpreter")
 def test_real_zarr_python_v3_sharding_codec_roundtrip(tmp_path: Path) -> None:

@@ -1,55 +1,47 @@
 diff --git a/volume-cartographer/CMakeLists.txt b/volume-cartographer/CMakeLists.txt
+index 022f722..9418bb6 100644
 --- a/volume-cartographer/CMakeLists.txt
 +++ b/volume-cartographer/CMakeLists.txt
-@@ -120,6 +120,7 @@ add_subdirectory(libs/volcomp)
+@@ -1,3 +1,4 @@
+ add_subdirectory(libs/volcomp)
 +add_subdirectory(libs/scrollcodec)
  add_subdirectory(utils)
  add_subdirectory(core)
-
-diff --git a/volume-cartographer/utils/CMakeLists.txt b/volume-cartographer/utils/CMakeLists.txt
---- a/volume-cartographer/utils/CMakeLists.txt
-+++ b/volume-cartographer/utils/CMakeLists.txt
-@@ -12,6 +12,7 @@ add_library(vc_utils
-     src/zarr.cpp
-     src/c3d_codec.cpp
-     src/volcomp_codec.cpp
-+    src/scrollcodec_codec.cpp
- )
- target_link_libraries(vc_utils PUBLIC
-     volcomp
-+    scrollcodec_static
- )
-
 diff --git a/volume-cartographer/core/src/VcDataset.cpp b/volume-cartographer/core/src/VcDataset.cpp
+index 77dec5c..96234f1 100644
 --- a/volume-cartographer/core/src/VcDataset.cpp
 +++ b/volume-cartographer/core/src/VcDataset.cpp
-@@ -20,6 +20,7 @@
+@@ -1,6 +1,7 @@
  #include <zlib.h>
  #include <utils/c3d_codec.hpp>
  #include <utils/volcomp_codec.hpp>
 +#include <utils/scrollcodec_codec.hpp>
-
- // ============================================================================
+ 
+ #include "vc/core/util/CacheCompression.hpp"
+ 
+@@ -8,7 +9,7 @@
  // Compressor configuration (parsed from .zarray / Zarr v3 zarr.json)
  // ============================================================================
-
+ 
 -enum class CompressorId { None, Blosc, Zstd, Lz4, Gzip, C3d, Delta3d, Volcomp };
 +enum class CompressorId { None, Blosc, Zstd, Lz4, Gzip, C3d, Delta3d, Volcomp, ScrollCodec };
-
+ 
  struct CompressorConfig {
      CompressorId id = CompressorId::None;
-@@ -55,6 +56,9 @@ struct CompressorConfig {
+@@ -16,6 +17,9 @@ struct CompressorConfig {
+     float c3d_target_ratio = 50.0f;
      // volcomp quantiser step: 0 = lossless, 1..255 = lossy DCT.
      float volcomp_q = 8.0f;
 +    // ScrollCodec (SC3D) mode & quantiser step (lossless or lbt32/dct32 q=8).
 +    utils::ScrollCodecMode scrollcodec_mode = utils::ScrollCodecMode::LBT32;
 +    float scrollcodec_q = 8.0f;
  };
-
-@@ -264,6 +268,20 @@ std::vector<std::byte> volcompCompress(std::span<const std::byte> input,
+ 
+ std::vector<std::byte> volcompCompress(std::span<const std::byte> input,
+@@ -26,6 +30,20 @@ std::vector<std::byte> volcompCompress(std::span<const std::byte> input,
      return utils::volcomp_encode(input, p);
  }
-
+ 
 +std::vector<std::byte> scrollcodecDecompress(std::span<const std::byte> input, size_t outputSize)
 +{
 +    return utils::scrollcodec_decode(input, outputSize);
@@ -64,14 +56,19 @@ diff --git a/volume-cartographer/core/src/VcDataset.cpp b/volume-cartographer/co
 +    return utils::scrollcodec_encode(input, p);
 +}
 +
-@@ -309,6 +327,8 @@ std::vector<std::byte> decompressBytes(const CompressorConfig& cfg,
+ void gzipDecompressInto(std::span<const std::byte> input, std::span<std::byte> output);
+ 
+ std::vector<std::byte> decompressBytes(const CompressorConfig& cfg,
+@@ -35,6 +53,8 @@ std::vector<std::byte> decompressBytes(const CompressorConfig& cfg,
+     switch (cfg.id) {
      case CompressorId::Volcomp:
          return volcompDecompress(input, outputSize);
 +    case CompressorId::ScrollCodec:
 +        return scrollcodecDecompress(input, outputSize);
-     case CompressorId::Delta3d: {
-
-@@ -352,6 +372,9 @@ bool decompressBytesInto(const CompressorConfig& cfg,
+     case CompressorId::Delta3d:
+         return {};
+     default:
+@@ -50,6 +70,9 @@ bool decompressBytesInto(const CompressorConfig& cfg,
      case CompressorId::Volcomp:
          utils::volcomp_decode_into(input, output);
          return true;
@@ -79,53 +76,77 @@ diff --git a/volume-cartographer/core/src/VcDataset.cpp b/volume-cartographer/co
 +        utils::scrollcodec_decode_into(input, output);
 +        return true;
      case CompressorId::Delta3d:
-
-@@ -381,6 +404,8 @@ std::vector<std::byte> compressBytes(const CompressorConfig& cfg,
+         return true;
+     default:
+@@ -63,6 +86,8 @@ std::vector<std::byte> compressBytes(const CompressorConfig& cfg,
+     switch (cfg.id) {
      case CompressorId::Volcomp:
          return volcompCompress(input, cfg);
 +    case CompressorId::ScrollCodec:
 +        return scrollcodecCompress(input, cfg);
-
-@@ -468,6 +493,18 @@ static CompressorConfig compressorFromMeta(const utils::ZarrMetadata& meta, int
-             if (cc.name == "volcomp") {
-                 cfg.id = CompressorId::Volcomp;
-                 if (cc.configuration && cc.configuration->is_object()
-                     && cc.configuration->contains("q")) {
-                     cfg.volcomp_q = cc.configuration->value("q", cfg.volcomp_q);
-                 }
-                 return true;
+     case CompressorId::Delta3d:
+         return {};
+     default:
+@@ -76,6 +101,10 @@ static CompressorConfig compressorFromMeta(const utils::ZarrMetadata& meta, int)
+     if (meta.compressor_id == "volcomp") {
+         cfg.id = CompressorId::Volcomp;
+         if (meta.codec_q) cfg.volcomp_q = *meta.codec_q;
++    } else if (meta.compressor_id == "scrollcodec") {
++        cfg.id = CompressorId::ScrollCodec;
++        cfg.scrollcodec_mode = utils::ScrollCodecMode::LBT32;
++        if (meta.codec_q) cfg.scrollcodec_q = *meta.codec_q;
+     } else if (vc::isDelta3dCodecName(meta.compressor_id)) {
+         cfg.id = CompressorId::Delta3d;
+     }
+@@ -88,6 +117,19 @@ static CompressorConfig compressorFromMeta(const utils::ZarrMetadata& meta, int)
              }
-+            if (cc.name == "scrollcodec") {
-+                cfg.id = CompressorId::ScrollCodec;
-+                if (cc.configuration && cc.configuration->is_object()) {
-+                    if (cc.configuration->contains("mode")) {
-+                        cfg.scrollcodec_mode = utils::parse_scrollcodec_mode(
-+                            cc.configuration->value("mode", std::string("lbt32")));
-+                    }
-+                    if (cc.configuration->contains("q")) {
-+                        cfg.scrollcodec_q = cc.configuration->value("q", cfg.scrollcodec_q);
-+                    }
+             return cfg;
+         }
++        if (cc.name == "scrollcodec") {
++            cfg.id = CompressorId::ScrollCodec;
++            if (cc.configuration && cc.configuration->is_object()) {
++                if (cc.configuration->contains("mode")) {
++                    cfg.scrollcodec_mode = utils::parse_scrollcodec_mode(
++                        cc.configuration->value("mode", std::string("lbt32")));
 +                }
-+                return true;
++                if (cc.configuration->contains("q")) {
++                    cfg.scrollcodec_q = cc.configuration->value("q", cfg.scrollcodec_q);
++                }
 +            }
-
-@@ -514,7 +551,7 @@ utils::ZarrArray::CodecRegistry buildZarrCodecRegistry(int dtypeSize)
++            return cfg;
++        }
+         if (vc::isDelta3dCodecName(cc.name)) {
+             cfg.id = CompressorId::Delta3d;
+             return cfg;
+@@ -100,11 +142,12 @@ utils::ZarrArray::CodecRegistry buildZarrCodecRegistry(int dtypeSize)
+ {
      utils::ZarrArray::CodecRegistry reg;
      for (const char* name :
 -         {"blosc", "zstd", "lz4", "gzip", "zlib", "c3d", "volcomp",
 +         {"blosc", "zstd", "lz4", "gzip", "zlib", "c3d", "volcomp", "scrollcodec",
            vc::kDelta3dCodecName, vc::kVcz1CodecName}) {
          CompressorConfig cfg;
-@@ -718,6 +755,7 @@ void VcDataset::decompress(std::span<const uint8_t> compressed,
-         case CompressorId::Volcomp:
-+        case CompressorId::ScrollCodec:
-         case CompressorId::Delta3d: {
-
+-        if      (std::string(name) == "blosc")   cfg.id = CompressorId::Blosc;
+-        else if (std::string(name) == "volcomp") cfg.id = CompressorId::Volcomp;
++        if      (std::string(name) == "blosc")       cfg.id = CompressorId::Blosc;
++        else if (std::string(name) == "volcomp")     cfg.id = CompressorId::Volcomp;
++        else if (std::string(name) == "scrollcodec") cfg.id = CompressorId::ScrollCodec;
+         reg[name] = codecFromConfig(cfg);
+     }
+     return reg;
+@@ -116,6 +159,7 @@ void VcDataset::decompress(std::span<const uint8_t> compressed,
+ {
+     switch (compressor_.id) {
+     case CompressorId::Volcomp:
++    case CompressorId::ScrollCodec:
+     case CompressorId::Delta3d: {
+         auto out = std::span<std::byte>(reinterpret_cast<std::byte*>(output), outBytes);
+         decompressBytesInto(compressor_, std::as_bytes(compressed), out);
 diff --git a/volume-cartographer/core/src/render/ZarrChunkFetcher.cpp b/volume-cartographer/core/src/render/ZarrChunkFetcher.cpp
+index 10f1cd8..fe2033c 100644
 --- a/volume-cartographer/core/src/render/ZarrChunkFetcher.cpp
 +++ b/volume-cartographer/core/src/render/ZarrChunkFetcher.cpp
-@@ -257,6 +257,8 @@ class ZarrChunkFetcher final : public IChunkFetcher {
-         if (array_->stores_chunks_with_codec("c3d"))
+@@ -2,6 +2,8 @@
              persistEncodedExtension_ = ".c3d";
          else if (array_->stores_chunks_with_codec("volcomp"))
              persistEncodedExtension_ = ".volcomp";
@@ -134,3 +155,17 @@ diff --git a/volume-cartographer/core/src/render/ZarrChunkFetcher.cpp b/volume-c
          else if (array_->stores_chunks_with_codec(vc::kDelta3dCodecName) ||
                   array_->stores_chunks_with_codec(vc::kVcz1CodecName))
              persistEncodedExtension_ = vc::kCompressedCacheExtension;
+diff --git a/volume-cartographer/utils/CMakeLists.txt b/volume-cartographer/utils/CMakeLists.txt
+index ac0a68c..c574ffc 100644
+--- a/volume-cartographer/utils/CMakeLists.txt
++++ b/volume-cartographer/utils/CMakeLists.txt
+@@ -2,7 +2,9 @@ add_library(vc_utils
+     src/zarr.cpp
+     src/c3d_codec.cpp
+     src/volcomp_codec.cpp
++    src/scrollcodec_codec.cpp
+ )
+ target_link_libraries(vc_utils PUBLIC
+     volcomp
++    scrollcodec_static
+ )

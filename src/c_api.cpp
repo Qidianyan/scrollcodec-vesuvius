@@ -116,6 +116,9 @@ int scrollcodec_decode_128(const uint8_t *frame,
 int sc_encode_chunk(const uint8_t *src, uint8_t mode, float q,
                     uint8_t *dst, size_t dst_cap, size_t *out_len) {
     if (!src || !dst || !out_len) return SCROLLCODEC_ERR_NULL_ARG;
+    if (mode > static_cast<uint8_t>(sc::CodecMode::LossyLBT32)) {
+        return SCROLLCODEC_ERR_INVALID_MODE;
+    }
     if (mode != static_cast<uint8_t>(sc::CodecMode::Lossless) && q == 0.0f) {
         mode = static_cast<uint8_t>(sc::CodecMode::Lossless);
     }

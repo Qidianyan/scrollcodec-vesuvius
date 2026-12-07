@@ -15,25 +15,25 @@ Every compressed `SC3D` frame is 100% self-contained with **zero cross-chunk dep
 
 ## Headline Results vs. MIT `volcomp v1.4.0` (Single-Core Apple M6, `OMP_NUM_THREADS=1`)
 
-> **Data Compliance Transparency**: No restricted EduceLab Herculaneum scroll scan data is bundled in or downloaded by this repository. All numbers below are measured on our deterministic, publicly reproducible 6-regime physical micro-CT benchmark suite (`seed=20261299` held-out & `seed=20261204` validation) directly against vendored MIT `SuperOptimizer/volume-compressor` (`volcomp.h v1.4.0`). Once you accept the official terms at [`https://scrollprize.org/data`](https://scrollprize.org/data), run the [1-Command EduceLab 54-Chunk Verification](#1-command-educelab-54-chunk-108-mib-verification) below to reproduce on real Herculaneum chunks with zero code changes.
+> **Data Compliance Transparency**: No restricted EduceLab Herculaneum scroll scan data is bundled in or downloaded by this repository. All numbers below are measured on our deterministic, publicly reproducible physical micro-CT benchmark suite spanning 6 regimes total (`R1–R5` across 12 chunks in the `heldout` split, `seed=20261299`; `R1–R5` plus `R6_adversarial_edge` smooth-mask and uniform white-noise null tests across 18 chunks in the `val` split, `seed=20261204`) directly against vendored MIT `SuperOptimizer/volume-compressor` (`volcomp.h v1.4.0`). Once you accept the official terms at [`https://scrollprize.org/data`](https://scrollprize.org/data), run the [1-Command EduceLab 54-Chunk Verification](#1-command-educelab-54-chunk-108-mib-verification) below to reproduce on real Herculaneum chunks with zero code changes.
 
-### Held-Out Multi-Regime Suite (`12 × 128³ = 24 MiB`, `seed=20261299`, 3-Run Median, Single-Core)
+### Held-Out Multi-Regime Suite (`12 × 128³ = 24 MiB`, `R1–R5`, `seed=20261299`, 3-Run Median, Single-Core)
 
 | Codec | Mode | Total Bytes | Ratio | vs. `volcomp` | PSNR (dB) | 3D SSIM | MAE | P99 | MaxErr | 16-Plane BlkAmp | Enc (MB/s) | Random Dec (MB/s) |
 | :--- | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `zstd-3` | Lossless | 18,727,582 | 1.34× | 1.3642× | ∞ | 1.0000 | 0.00 | 0.00 | 0 | 1.000 | 675.8 | 1,745.6 |
-| `zstd-19` | Lossless | 16,991,368 | 1.48× | 1.2378× | ∞ | 1.0000 | 0.00 | 0.00 | 0 | 1.000 | 15.9 | 909.4 |
-| `bitshuffle+zstd3` | Lossless | 18,217,116 | 1.38× | 1.3271× | ∞ | 1.0000 | 0.00 | 0.00 | 0 | 1.000 | 419.1 | 870.8 |
-| `lorenzo3d+zstd3` | Lossless | 14,138,824 | 1.78× | 1.0300× | ∞ | 1.0000 | 0.00 | 0.00 | 0 | 1.000 | 326.2 | 407.7 |
-| `cdf53_rev+zstd3` | Lossless | 13,533,807 | 1.86× | 0.9859× | ∞ | 1.0000 | 0.00 | 0.00 | 0 | 1.000 | 116.3 | 150.6 |
-| `volcomp-q0` (MIT v1.4.0) | Lossless | 13,727,432 | 1.83× | 1.0000× | ∞ | 1.0000 | 0.00 | 0.00 | 0 | 1.000 | 242.5 | 370.0 |
-| **`scrollcodec-lossless`** | **Lossless** | **11,546,888** | **2.18×** | **`0.8412×` (-15.9%)** | **∞ (0 err)** | **1.0000** | **0.00** | **0.00** | **0** | **1.000** | **76.6** | **149.6** |
-| `volcomp-q8` (MIT v1.4.0) | Lossy `q=8` | 334,531 | 75.23× | 1.0000× | 36.19 | 0.9744 | 3.02 | 10.83 | 87 | 1.323 | 819.7 | 1,242.8 |
-| `volcomp-q8+deblock` | Lossy `q=8` | 334,531 | 75.23× | 1.0000× | 36.42 | 0.9756 | 2.95 | 10.42 | 87 | 1.131 | 816.5 | 903.8 |
-| **`scrollcodec-dct32-q8`** | **Lossy Fast** | **244,534** | **102.91×** | **`0.7310×` (-26.9%)** | **36.57 (+0.38)** | **0.9763** | **2.88** | **10.58** | **80** | **1.183** | **276.3** | **849.2** |
-| **`scrollcodec-lbt32-q8`** | **Lossy LBT** | **250,180** | **100.59×** | **`0.7479×` (-25.2%)** | **36.70 (+0.51)** | **0.9770** | **2.84** | **10.00** | **75** | **1.109** | **271.7** | **760.9** |
+| `zstd-3` | Lossless | 18,727,582 | 1.34× | 1.3642× | ∞ | 1.0000 | 0.00 | 0.00 | 0 | 1.000 | 695.4 | 1,809.1 |
+| `zstd-19` | Lossless | 16,991,368 | 1.48× | 1.2378× | ∞ | 1.0000 | 0.00 | 0.00 | 0 | 1.000 | 14.0 | 913.0 |
+| `bitshuffle+zstd3` | Lossless | 18,217,116 | 1.38× | 1.3271× | ∞ | 1.0000 | 0.00 | 0.00 | 0 | 1.000 | 431.2 | 893.8 |
+| `lorenzo3d+zstd3` | Lossless | 14,138,824 | 1.78× | 1.0300× | ∞ | 1.0000 | 0.00 | 0.00 | 0 | 1.000 | 348.5 | 423.7 |
+| `cdf53_rev+zstd3` | Lossless | 13,533,807 | 1.86× | 0.9859× | ∞ | 1.0000 | 0.00 | 0.00 | 0 | 1.000 | 120.8 | 158.9 |
+| `volcomp-q0` (MIT v1.4.0) | Lossless | 13,727,432 | 1.83× | 1.0000× | ∞ | 1.0000 | 0.00 | 0.00 | 0 | 1.000 | 245.3 | 342.4 |
+| **`scrollcodec-lossless`** | **Lossless** | **11,546,888** | **2.18×** | **`0.8412×` (-15.9%)** | **∞ (0 err)** | **1.0000** | **0.00** | **0.00** | **0** | **1.000** | **76.7** | **152.1** |
+| `volcomp-q8` (MIT v1.4.0) | Lossy `q=8` | 334,531 | 75.23× | 1.0000× | 36.19 | 0.9744 | 3.02 | 10.83 | 87 | 1.323 | 785.1 | 1,211.8 |
+| `volcomp-q8+deblock` | Lossy `q=8` | 334,531 | 75.23× | 1.0000× | 36.42 | 0.9756 | 2.95 | 10.42 | 87 | 1.131 | 764.3 | 843.7 |
+| **`scrollcodec-dct32-q8`** | **Lossy Fast** | **244,534** | **102.91×** | **`0.7310×` (-26.9%)** | **36.57 (+0.38)** | **0.9763** | **2.88** | **10.58** | **80** | **1.183** | **260.6** | **805.1** |
+| **`scrollcodec-lbt32-q8`** | **Lossy LBT** | **250,180** | **100.59×** | **`0.7479×` (-25.2%)** | **36.70 (+0.51)** | **0.9770** | **2.84** | **10.00** | **75** | **1.109** | **266.3** | **709.4** |
 
-- **Peak Memory Footprint**: `82.2 MiB` RSS for the full multi-codec benchmark runner (single-chunk decode working set `< 12 MiB`).
+- **Peak Memory Footprint**: `80.2 MiB` RSS (`84,131,840 B`, persisted as `peak_rss_bytes` in `heldout_final.json`) for the full multi-codec benchmark runner (single-chunk decode working set `< 12 MiB`).
 - **Matched-File-Size Dominance**: At identical `~101×` compression (`~250 KB` across 12 chunks), `ScrollCodec LBT32 (q=8)` outperforms `volcomp v1.4.0 (q=12)` by **`+1.57 dB` PSNR** (`36.70` vs `35.13 dB`), **`+0.0092` 3D SSIM** (`0.9770` vs `0.9678`), and **`1.109` vs `1.445` 16-plane BlkAmp** (`+1.26 dB` over `volcomp+deblock`!).
 
 ![Rate-Distortion Frontier and Blocking Suppression](docs/charts/01_rate_distortion_frontier.png)
@@ -65,7 +65,7 @@ flowchart LR
 ### Why ScrollCodec Beats `volcomp v1.4.0`
 1. **32³ Reversible Lapped Transform Inside `128³` (`SC3D-LBT32`)**: Replaces `16³` hard-partitioned DCT blocks with `32³` blocks bridged by an exact DC-preserving 4-point reversible overlap operator strictly inside each `128³` chunk—delivering **8× finer 3D spectral resolution** for quasi-periodic wound papyrus sheets while cutting 16-plane blocking amplification below `volcomp+deblock` with zero post-filter pass.
 2. **Water-Filling Quantization & HEVC-Style `4³` Coefficient Groups**: Replaces steep radial attenuation `(1+u+v+w)^0.65` with near-flat water-filling `(1+0.08r)^0.16` + deadzone `0.74` + Laplacian centroid bias `0.10`, paired with transposed `4³` CG significance maps and 25-context 4-way interleaved rANS (separate first-run, continuation-run/EOB, and magnitude-conditioned contexts) plus exact `16³` masked-air `zero_guard`.
-3. **NEON-Accelerated Multi-Model Ridge-OLS Lossless (`SC3D-LL`)**: Fits up to 4 orientation-clustered 13-tap causal Q10 fixed-point 3D Wiener predictors per chunk (eliminating the 8× shot-noise variance amplification of fixed 3D Lorenzo), pre-accumulates 11 non-current-row taps in 16-voxel ARM NEON vector passes, and decodes via 4-way unrolled bounds-checked 12-bit rANS (`149.6–162.3 MB/s` single-core, `0` max error, automatic RAW fallback `<= raw + 13 B` on white noise).
+3. **NEON-Accelerated Multi-Model Ridge-OLS Lossless (`SC3D-LL`)**: Fits up to 4 orientation-clustered 13-tap causal Q10 fixed-point 3D Wiener predictors per chunk (eliminating the 8× shot-noise variance amplification of fixed 3D Lorenzo), pre-accumulates 11 non-current-row taps in 16-voxel ARM NEON vector passes, and decodes via 4-way unrolled bounds-checked 12-bit rANS (`152.1–170.8 MB/s` single-core, `0` max error, automatic RAW fallback `<= raw + 13 B` across all modes so `scrollcodec_max_encoded_size()` is a strict hard bound even on incompressible Bernoulli noise at `q=0.5`).
 
 ---
 

@@ -333,7 +333,9 @@ inline bool lossy_adct_decode_payload(const uint8_t *data, size_t len, uint8_t *
                 uint8_t dt = next_tok(0);
                 uint32_t du = hybrid_join_safe(dt, br, ok);
                 if (!ok) return false;
-                dc_grid[bz][by][bx] = pred + zigzag_dec(du);
+                int64_t dval = static_cast<int64_t>(pred) + static_cast<int64_t>(zigzag_dec(du));
+                if (dval < -(1LL << 26) || dval > (1LL << 26)) return false;
+                dc_grid[bz][by][bx] = static_cast<int32_t>(dval);
 
                 std::memset(blk, 0, sizeof(blk));
                 blk[0] = static_cast<float>(dc_grid[bz][by][bx]) * dc_step;

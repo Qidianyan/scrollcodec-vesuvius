@@ -22,7 +22,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#if defined(_WIN32) || defined(__CYGWIN__)
+#if defined(SCROLLCODEC_STATIC)
+  #define SCROLLCODEC_API
+#elif defined(_WIN32) || defined(__CYGWIN__)
   #if defined(SCROLLCODEC_BUILDING_SHARED)
     #define SCROLLCODEC_API __declspec(dllexport)
   #else

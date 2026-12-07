@@ -61,6 +61,17 @@ inline bool encode_chunk(const uint8_t *src, CodecMode mode, float q, std::vecto
     }
     if (!ok) return false;
 
+    // Hard worst-case size bound across ALL modes (including adversarial noise at q=0.5):
+    // If any lossy encoder expands beyond raw chunk size, fall back cleanly to bit-exact
+    // Lossless RAW passthrough (12 + 1 + 2,097,152 = 2,097,165 bytes <= max_encoded_size).
+    if (mode != CodecMode::Lossless && payload.size() > kChunkVoxels + 1u) {
+        mode = CodecMode::Lossless;
+        payload.clear();
+        payload.reserve(kChunkVoxels + 1u);
+        payload.push_back(0x01u);
+        payload.insert(payload.end(), src, src + kChunkVoxels);
+    }
+
     frame.clear();
     frame.reserve(kFrameHeaderBytes + payload.size());
     frame.push_back('S');

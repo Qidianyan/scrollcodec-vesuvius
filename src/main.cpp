@@ -15,6 +15,9 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#if defined(__unix__) || defined(__APPLE__)
+#include <sys/resource.h>
+#endif
 
 namespace fs = std::filesystem;
 
@@ -97,6 +100,25 @@ struct AggStats {
     double dec_ms_per_chunk = 0.0;
 };
 
+uint64_t get_peak_rss_bytes() {
+#if defined(__APPLE__)
+    struct rusage ru{};
+    if (getrusage(RUSAGE_SELF, &ru) == 0) return static_cast<uint64_t>(ru.ru_maxrss);
+#elif defined(__unix__)
+    struct rusage ru{};
+    if (getrusage(RUSAGE_SELF, &ru) == 0) return static_cast<uint64_t>(ru.ru_maxrss) * 1024ULL;
+#endif
+    return 0ULL;
+}
+
+std::string format_q_tag(float q) {
+    int qi = static_cast<int>(std::round(q));
+    if (std::abs(q - static_cast<float>(qi)) < 1e-4f) return "q" + std::to_string(qi);
+    std::ostringstream oss;
+    oss << "q" << std::fixed << std::setprecision(1) << q;
+    return oss.str();
+}
+
 std::string json_escape(const std::string &s) {
     std::string o;
     for (char c : s) {
@@ -163,26 +185,27 @@ int cmd_bench(int argc, char **argv) {
             [](const uint8_t *s, size_t n, uint8_t *d) { return sc::decode_chunk(s, n, d); }});
     }
 
-    // Lossy baselines (REAL MIT volcomp.h q=8) + ScrollCodec Lossy Lenses
+    // Lossy baselines (REAL MIT volcomp.h) + ScrollCodec Lossy Lenses
+    const std::string qtag = format_q_tag(q);
     if (!lossless_only) {
-        codecs.push_back({"volcomp-q8", false,
+        codecs.push_back({"volcomp-" + qtag, false,
             [q](const uint8_t *s, std::vector<uint8_t> &o) { return sc::baseline_volcomp_encode(s, q, o); },
             [](const uint8_t *s, size_t n, uint8_t *d) { return sc::baseline_volcomp_decode(s, n, d, false); }});
-        codecs.push_back({"volcomp-q8+deblock", false,
+        codecs.push_back({"volcomp-" + qtag + "+deblock", false,
             [q](const uint8_t *s, std::vector<uint8_t> &o) { return sc::baseline_volcomp_encode(s, q, o); },
             [](const uint8_t *s, size_t n, uint8_t *d) { return sc::baseline_volcomp_decode(s, n, d, true); }});
         if (include_ablate) {
-            codecs.push_back({"scrollcodec-adct16-q8", false,
+            codecs.push_back({"scrollcodec-adct16-" + qtag, false,
                 [q](const uint8_t *s, std::vector<uint8_t> &o) { return sc::encode_chunk(s, sc::CodecMode::LossyADCT, q, o); },
                 [](const uint8_t *s, size_t n, uint8_t *d) { return sc::decode_chunk(s, n, d); }});
-            codecs.push_back({"scrollcodec-w97-q8", false,
+            codecs.push_back({"scrollcodec-w97-" + qtag, false,
                 [q](const uint8_t *s, std::vector<uint8_t> &o) { return sc::encode_chunk(s, sc::CodecMode::LossyW97, q, o); },
                 [](const uint8_t *s, size_t n, uint8_t *d) { return sc::decode_chunk(s, n, d); }});
         }
-        codecs.push_back({"scrollcodec-dct32-q8", false,
+        codecs.push_back({"scrollcodec-dct32-" + qtag, false,
             [q](const uint8_t *s, std::vector<uint8_t> &o) { return sc::encode_chunk(s, sc::CodecMode::LossyDCT32, q, o); },
             [](const uint8_t *s, size_t n, uint8_t *d) { return sc::decode_chunk(s, n, d); }});
-        codecs.push_back({"scrollcodec-lbt32-q8", false,
+        codecs.push_back({"scrollcodec-lbt32-" + qtag, false,
             [q](const uint8_t *s, std::vector<uint8_t> &o) { return sc::encode_chunk(s, sc::CodecMode::LossyLBT32, q, o); },
             [](const uint8_t *s, size_t n, uint8_t *d) { return sc::decode_chunk(s, n, d); }});
     }
@@ -291,10 +314,11 @@ int cmd_bench(int argc, char **argv) {
                 "Codec", "Chunks", "Bytes", "Ratio", "PSNR", "SSIM", "MAE", "MaxE", "BlkAmp", "EncMB/s", "DecMB/s");
     std::printf("%s\n", std::string(118, '-').c_str());
 
-    uint64_t volcomp_q0_bytes = 0, volcomp_q8_bytes = 0;
+    uint64_t volcomp_q0_bytes = 0, volcomp_lossy_bytes = 0;
+    const std::string vc_lossy_name = "volcomp-" + qtag;
     for (const auto &s : summaries) {
         if (s.codec == "volcomp-q0") volcomp_q0_bytes = s.total_comp;
-        if (s.codec == "volcomp-q8") volcomp_q8_bytes = s.total_comp;
+        if (s.codec == vc_lossy_name) volcomp_lossy_bytes = s.total_comp;
         std::printf("%-22s | %6zu | %10llu | %6.2fx | %7.2f | %.4f | %5.2f | %5u | %6.3f | %8.1f | %8.1f\n",
                     s.codec.c_str(), s.n_chunks,
                     static_cast<unsigned long long>(s.total_comp),
@@ -315,21 +339,10 @@ int cmd_bench(int argc, char **argv) {
                 }
             }
         }
-        if (s.codec == "scrollcodec-dct32-q8" && volcomp_q8_bytes > 0) {
-            std::printf("scrollcodec-dct32-q8 / volcomp-q8     = %.4fx\n",
-                        double(s.total_comp) / double(volcomp_q8_bytes));
-        }
-        if (s.codec == "scrollcodec-lbt32-q8" && volcomp_q8_bytes > 0) {
-            std::printf("scrollcodec-lbt32-q8 / volcomp-q8     = %.4fx\n",
-                        double(s.total_comp) / double(volcomp_q8_bytes));
-        }
-        if (s.codec == "scrollcodec-w97-q8" && volcomp_q8_bytes > 0) {
-            std::printf("scrollcodec-w97-q8   / volcomp-q8     = %.4fx\n",
-                        double(s.total_comp) / double(volcomp_q8_bytes));
-        }
-        if (s.codec == "scrollcodec-adct16-q8" && volcomp_q8_bytes > 0) {
-            std::printf("scrollcodec-adct16   / volcomp-q8     = %.4fx\n",
-                        double(s.total_comp) / double(volcomp_q8_bytes));
+        if (volcomp_lossy_bytes > 0 && s.codec.rfind("scrollcodec-", 0) == 0 && !s.is_lossless) {
+            std::printf("%-20s / %-14s = %.4fx\n",
+                        s.codec.c_str(), vc_lossy_name.c_str(),
+                        double(s.total_comp) / double(volcomp_lossy_bytes));
         }
     }
 
@@ -365,6 +378,7 @@ int cmd_bench(int argc, char **argv) {
         jfs << "  \"corpus\": \"" << json_escape(dir_path.empty() ? corpus : dir_path) << "\",\n";
         jfs << "  \"q\": " << q << ",\n";
         jfs << "  \"reps\": " << reps << ",\n";
+        jfs << "  \"peak_rss_bytes\": " << get_peak_rss_bytes() << ",\n";
         jfs << "  \"chunks_fnv1a\": " << chunks_crc << ",\n";
         jfs << "  \"summaries\": [\n";
         for (size_t i = 0; i < summaries.size(); ++i) {

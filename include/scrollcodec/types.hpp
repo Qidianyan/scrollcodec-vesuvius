@@ -38,23 +38,25 @@ inline size_t vidx(int z, int y, int x) noexcept {
            static_cast<size_t>(x);
 }
 
-// 3D Median Edge Detector (clamped 3D Lorenzo)
+// 3D Median Edge Detector (clamped 3D Lorenzo) — overflow-safe int64 arithmetic
 inline int32_t med3d_pred(int32_t a, int32_t b, int32_t c,
                           int32_t ab, int32_t ac, int32_t bc, int32_t abc) noexcept {
-    int32_t p = a + b + c - ab - ac - bc + abc;
-    int32_t lo = a < b ? (a < c ? a : c) : (b < c ? b : c);
-    int32_t hi = a > b ? (a > c ? a : c) : (b > c ? b : c);
+    int64_t p = static_cast<int64_t>(a) + static_cast<int64_t>(b) + static_cast<int64_t>(c)
+              - static_cast<int64_t>(ab) - static_cast<int64_t>(ac) - static_cast<int64_t>(bc)
+              + static_cast<int64_t>(abc);
+    int64_t lo = a < b ? (a < c ? a : c) : (b < c ? b : c);
+    int64_t hi = a > b ? (a > c ? a : c) : (b > c ? b : c);
     if (p < lo) p = lo;
     if (p > hi) p = hi;
-    return p;
+    return static_cast<int32_t>(p);
 }
 
 inline int32_t med2d_pred(int32_t a, int32_t b, int32_t ab) noexcept {
-    int32_t lo = a < b ? a : b;
-    int32_t hi = a > b ? a : b;
-    if (ab >= hi) return lo;
-    if (ab <= lo) return hi;
-    return a + b - ab;
+    int64_t lo = a < b ? a : b;
+    int64_t hi = a > b ? a : b;
+    if (ab >= hi) return static_cast<int32_t>(lo);
+    if (ab <= lo) return static_cast<int32_t>(hi);
+    return static_cast<int32_t>(static_cast<int64_t>(a) + static_cast<int64_t>(b) - static_cast<int64_t>(ab));
 }
 
 struct QualityMetrics {

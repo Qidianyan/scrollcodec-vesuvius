@@ -55,10 +55,11 @@ static void test_version_and_bounds() {
     std::vector<uint8_t> out(scrollcodec_max_encoded_size());
     size_t out_len = 0;
 
-    // Strict argument validation
+    // Strict argument validation (including legacy sc_encode_chunk rejecting bad mode even when q==0)
     CHECK(scrollcodec_encode_128(nullptr, SCROLLCODEC_CHUNK_VOXELS, SCROLLCODEC_MODE_LOSSLESS, 0.0f, out.data(), out.size(), &out_len) == SCROLLCODEC_ERR_NULL_ARG);
     CHECK(scrollcodec_encode_128(raw.data(), 100, SCROLLCODEC_MODE_LOSSLESS, 0.0f, out.data(), out.size(), &out_len) == SCROLLCODEC_ERR_INVALID_SIZE);
     CHECK(scrollcodec_encode_128(raw.data(), SCROLLCODEC_CHUNK_VOXELS, 99, 0.0f, out.data(), out.size(), &out_len) == SCROLLCODEC_ERR_INVALID_MODE);
+    CHECK(sc_encode_chunk(raw.data(), 99, 0.0f, out.data(), out.size(), &out_len) == SCROLLCODEC_ERR_INVALID_MODE);
     CHECK(scrollcodec_encode_128(raw.data(), SCROLLCODEC_CHUNK_VOXELS, SCROLLCODEC_MODE_LOSSY_LBT32, 0.0f, out.data(), out.size(), &out_len) == SCROLLCODEC_ERR_INVALID_Q);
     CHECK(scrollcodec_encode_128(raw.data(), SCROLLCODEC_CHUNK_VOXELS, SCROLLCODEC_MODE_LOSSY_LBT32, std::numeric_limits<float>::quiet_NaN(), out.data(), out.size(), &out_len) == SCROLLCODEC_ERR_INVALID_Q);
     CHECK(scrollcodec_encode_128(raw.data(), SCROLLCODEC_CHUNK_VOXELS, SCROLLCODEC_MODE_LOSSY_LBT32, 300.0f, out.data(), out.size(), &out_len) == SCROLLCODEC_ERR_INVALID_Q);
@@ -274,6 +275,34 @@ static void test_adversarial_corrupt_and_forged_checksum_fuzz() {
     }
 }
 
+static void test_worst_case_bernoulli_and_med3d_overflow_safety() {
+    // 1. Worst-case incompressible Bernoulli {0, 255} noise at q=0.5f across ALL 5 modes
+    //    MUST strictly stay <= scrollcodec_max_encoded_size() and decode cleanly!
+    std::mt19937_64 rng(0xB3A00111ULL);
+    std::vector<uint8_t> bern(SCROLLCODEC_CHUNK_VOXELS);
+    for (auto &v : bern) v = (rng() & 1u) ? 255u : 0u;
+
+    std::vector<uint8_t> out(scrollcodec_max_encoded_size());
+    std::vector<uint8_t> dec(SCROLLCODEC_CHUNK_VOXELS);
+    for (uint8_t m = 0; m <= 4; ++m) {
+        size_t len = 0;
+        float q = (m == SCROLLCODEC_MODE_LOSSLESS) ? 0.0f : 0.5f;
+        int rc = scrollcodec_encode_128(bern.data(), bern.size(), m, q, out.data(), out.size(), &len);
+        CHECK(rc == SCROLLCODEC_OK);
+        CHECK(len <= scrollcodec_max_encoded_size());
+        CHECK(scrollcodec_decode_128(out.data(), len, dec.data(), dec.size()) == SCROLLCODEC_OK);
+        if (m == SCROLLCODEC_MODE_LOSSLESS) CHECK(dec == bern);
+    }
+
+    // 2. Verify med3d_pred & med2d_pred never trigger signed int32 overflow UB under extreme inputs
+    const int32_t hi = std::numeric_limits<int32_t>::max() - 10;
+    const int32_t lo = std::numeric_limits<int32_t>::min() + 10;
+    CHECK(sc::med3d_pred(hi, hi, hi, lo, lo, lo, hi) == hi);
+    CHECK(sc::med3d_pred(lo, lo, lo, hi, hi, hi, lo) == lo);
+    CHECK(sc::med2d_pred(hi, hi, lo) == hi);
+    CHECK(sc::med2d_pred(lo, lo, hi) == lo);
+}
+
 int main() {
     test_version_and_bounds();
     std::cout << "[PASS] test_version_and_bounds\n";
@@ -281,6 +310,8 @@ int main() {
     std::cout << "[PASS] test_all_modes_roundtrip_and_zero_error_lossless\n";
     test_thread_safety_zero_global_mutable_state();
     std::cout << "[PASS] test_thread_safety_zero_global_mutable_state\n";
+    test_worst_case_bernoulli_and_med3d_overflow_safety();
+    std::cout << "[PASS] test_worst_case_bernoulli_and_med3d_overflow_safety\n";
     test_adversarial_corrupt_and_forged_checksum_fuzz();
     std::cout << "[PASS] test_adversarial_corrupt_and_forged_checksum_fuzz (300 forged-CRC + OOM/truncation vectors)\n";
     std::cout << "ALL C++ SCROLLCODEC V2 TESTS PASSED!\n";

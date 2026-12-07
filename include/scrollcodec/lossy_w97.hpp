@@ -442,7 +442,9 @@ inline bool lossy_w97_decode_payload(const uint8_t *data, size_t len, uint8_t *d
                 uint8_t tok = next_tok(0);
                 uint32_t u = hybrid_join_safe(tok, br, ok);
                 if (!ok) return false;
-                lll_q[z][y][x] = pred + zigzag_dec(u);
+                int64_t val = static_cast<int64_t>(pred) + static_cast<int64_t>(zigzag_dec(u));
+                if (val < -(1LL << 26) || val > (1LL << 26)) return false;
+                lll_q[z][y][x] = static_cast<int32_t>(val);
                 vol[vidx(z, y, x)] = static_cast<float>(lll_q[z][y][x]) * lll_step;
             }
         }

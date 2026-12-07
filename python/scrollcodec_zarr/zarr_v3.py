@@ -88,11 +88,39 @@ class ScrollCodecZarrV3(_ZarrBytesBytesCodec):  # type: ignore[misc]
     def _codec(self) -> ScrollCodec:
         return ScrollCodec(mode=self.mode, q=self.q)
 
+    @staticmethod
+    def _validate_chunk_spec(chunk_spec: Any) -> None:
+        if chunk_spec is None:
+            return
+        shape = getattr(chunk_spec, "shape", None)
+        if shape is not None and tuple(shape) != (128, 128, 128):
+            raise ValueError(
+                f"ScrollCodecZarrV3 requires chunk shape (128, 128, 128), got {tuple(shape)!r}"
+            )
+        dtype = getattr(chunk_spec, "dtype", None)
+        if dtype is not None:
+            dtype_str = str(getattr(dtype, "to_native_dtype", lambda: dtype)())
+            if dtype_str not in ("uint8", "u1", "|u1"):
+                raise ValueError(
+                    f"ScrollCodecZarrV3 requires uint8 chunks, got dtype={dtype!r}"
+                )
+
+    def validate(self, *, shape: tuple[int, ...], dtype: Any, chunk_grid: Any) -> None:
+        dtype_str = str(getattr(dtype, "to_native_dtype", lambda: dtype)())
+        if dtype_str not in ("uint8", "u1", "|u1"):
+            raise ValueError(f"ScrollCodecZarrV3 requires uint8 dtype, got {dtype!r}")
+        cshape = getattr(chunk_grid, "chunk_shape", None)
+        if cshape is not None and tuple(cshape) != (128, 128, 128):
+            raise ValueError(
+                f"ScrollCodecZarrV3 requires inner chunk shape (128, 128, 128), got {tuple(cshape)!r}"
+            )
+
     async def _encode_single(
         self,
         chunk_bytes: Buffer,
         chunk_spec: ArraySpec,
     ) -> Buffer | None:
+        self._validate_chunk_spec(chunk_spec)
         raw = chunk_bytes.to_bytes()
         encoded = self._codec().encode_bytes(raw)
         if HAS_ZARR_V3:
@@ -104,6 +132,7 @@ class ScrollCodecZarrV3(_ZarrBytesBytesCodec):  # type: ignore[misc]
         chunk_bytes: Buffer,
         chunk_spec: ArraySpec,
     ) -> Buffer:
+        self._validate_chunk_spec(chunk_spec)
         encoded = chunk_bytes.to_bytes()
         decoded = self._codec().decode_bytes(encoded)
         if HAS_ZARR_V3:
