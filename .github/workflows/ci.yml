@@ -60,7 +60,7 @@ jobs:
 
       - name: Run single-thread heldout benchmark & strict artifact validator
         run: |
-          ./build/scrollcodec bench --corpus heldout --q 8 --reps 1 --no-ablate --json build/heldout_ci.json
+          ./build/scrollcodec bench --corpus heldout --q 8 --reps 2 --no-ablate --json build/heldout_ci.json
           python tests/validate_artifact.py build/heldout_ci.json
 
   sanitizers-linux:

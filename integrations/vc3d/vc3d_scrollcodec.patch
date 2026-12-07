@@ -87,14 +87,19 @@ index 77dec5c..96234f1 100644
      case CompressorId::Delta3d:
          return {};
      default:
-@@ -76,6 +101,10 @@ static CompressorConfig compressorFromMeta(const utils::ZarrMetadata& meta, int)
+@@ -76,6 +101,15 @@ static CompressorConfig compressorFromMeta(const utils::ZarrMetadata& meta, int)
      if (meta.compressor_id == "volcomp") {
          cfg.id = CompressorId::Volcomp;
          if (meta.codec_q) cfg.volcomp_q = *meta.codec_q;
 +    } else if (meta.compressor_id == "scrollcodec") {
 +        cfg.id = CompressorId::ScrollCodec;
-+        cfg.scrollcodec_mode = utils::ScrollCodecMode::LBT32;
-+        if (meta.codec_q) cfg.scrollcodec_q = *meta.codec_q;
++        if (meta.codec_q && *meta.codec_q <= 0.0f) {
++            cfg.scrollcodec_mode = utils::ScrollCodecMode::Lossless;
++            cfg.scrollcodec_q = 0.0f;
++        } else {
++            cfg.scrollcodec_mode = utils::ScrollCodecMode::LBT32;
++            if (meta.codec_q) cfg.scrollcodec_q = *meta.codec_q;
++        }
      } else if (vc::isDelta3dCodecName(meta.compressor_id)) {
          cfg.id = CompressorId::Delta3d;
      }
