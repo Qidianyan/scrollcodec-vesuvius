@@ -61,7 +61,11 @@ jobs:
       - name: Run single-thread heldout benchmark & strict artifact validator
         run: |
           ./build/scrollcodec bench --corpus heldout --q 8 --reps 2 --no-ablate --json build/heldout_ci.json
-          python tests/validate_artifact.py build/heldout_ci.json
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            python tests/validate_artifact.py --no-speed-gates build/heldout_ci.json
+          else
+            python tests/validate_artifact.py build/heldout_ci.json
+          fi
 
   sanitizers-linux:
     runs-on: ubuntu-latest

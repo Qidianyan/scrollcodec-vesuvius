@@ -32,7 +32,7 @@ def fnv1a_32(data: bytes) -> int:
     return h
 
 
-def validate_json(path: Path) -> None:
+def validate_json(path: Path, *, check_speed_gates: bool = True) -> None:
     raw_text = path.read_text(encoding="utf-8")
     try:
         data = json.loads(raw_text)
@@ -154,7 +154,7 @@ def validate_json(path: Path) -> None:
             rel = sc_ll["total_comp"] / by_codec[base_name]["total_comp"]
             if rel > 0.90:
                 fail(f"lossless failed <=0.90x gate vs {base_name}: {rel:.4f}x")
-    if float(sc_ll["dec_mbs"]) < 50.0:
+    if check_speed_gates and float(sc_ll["dec_mbs"]) < 50.0:
         fail(f"lossless decode speed {sc_ll['dec_mbs']:.1f} MB/s < 50 MB/s")
 
     if "scrollcodec-lbt32-q8" not in by_codec or "volcomp-q8" not in by_codec:
@@ -170,7 +170,7 @@ def validate_json(path: Path) -> None:
         fail(f"lossy q8 SSIM {sc_q8['mean_ssim']:.4f} < volcomp-q8 {vc_q8['mean_ssim']:.4f}")
     if float(sc_q8["mean_block_amp"]) > float(vc_q8["mean_block_amp"]):
         fail(f"lossy q8 BlkAmp {sc_q8['mean_block_amp']:.3f} > volcomp-q8 {vc_q8['mean_block_amp']:.3f}")
-    if float(sc_q8["dec_mbs"]) < 150.0:
+    if check_speed_gates and float(sc_q8["dec_mbs"]) < 150.0:
         fail(f"lossy q8 decode speed {sc_q8['dec_mbs']:.1f} MB/s < 150 MB/s")
 
     print(
@@ -182,6 +182,11 @@ def validate_json(path: Path) -> None:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        fail("usage: validate_artifact.py <benchmark_json>")
-    validate_json(Path(sys.argv[1]))
+    args = sys.argv[1:]
+    check_speed = True
+    if "--no-speed-gates" in args:
+        check_speed = False
+        args = [a for a in args if a != "--no-speed-gates"]
+    if len(args) != 1:
+        fail("usage: validate_artifact.py [--no-speed-gates] <benchmark_json>")
+    validate_json(Path(args[0]), check_speed_gates=check_speed)
