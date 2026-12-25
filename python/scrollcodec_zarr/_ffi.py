@@ -146,6 +146,29 @@ def load_library(lib_path: Optional[Path] = None) -> ctypes.CDLL:
     ]
     lib.scrollcodec_decode_128.restype = ctypes.c_int
 
+    lib.scrollcodec_decode_batch_128.argtypes = [
+        ctypes.POINTER(ctypes.POINTER(ctypes.c_uint8)),
+        ctypes.POINTER(ctypes.c_size_t),
+        ctypes.POINTER(ctypes.POINTER(ctypes.c_uint8)),
+        ctypes.c_size_t,
+        ctypes.c_uint32,
+        ctypes.POINTER(ctypes.c_int),
+    ]
+    lib.scrollcodec_decode_batch_128.restype = ctypes.c_int
+
+    lib.scrollcodec_encode_batch_128.argtypes = [
+        ctypes.POINTER(ctypes.POINTER(ctypes.c_uint8)),
+        ctypes.c_uint8,
+        ctypes.c_float,
+        ctypes.POINTER(ctypes.POINTER(ctypes.c_uint8)),
+        ctypes.POINTER(ctypes.c_size_t),
+        ctypes.POINTER(ctypes.c_size_t),
+        ctypes.c_size_t,
+        ctypes.c_uint32,
+        ctypes.POINTER(ctypes.c_int),
+    ]
+    lib.scrollcodec_encode_batch_128.restype = ctypes.c_int
+
     _LIB_CACHE[resolved] = lib
     return lib
 

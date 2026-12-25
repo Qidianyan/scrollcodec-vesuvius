@@ -1,4 +1,4 @@
-"""Comprehensive test suite for ScrollCodec (SC3D v2.0.0) C ABI, Zarr v3, and random-access isolation."""
+"""Comprehensive test suite for ScrollCodec (SC3D v2.1.0) C ABI, batch prefetch, Zarr v3, and random-access isolation."""
 
 from __future__ import annotations
 
@@ -26,6 +26,7 @@ from scrollcodec_zarr import (  # noqa: E402
     ScrollCodecError,
     ScrollCodecZarrV3,
     ZarrV3ShardedStore,
+    decode_batch_128,
     inspect_frame,
     library_version,
 )
@@ -59,7 +60,7 @@ def test_binary_exists_and_c_abi_version() -> None:
     res = _run_cli()
     assert res.returncode == 0
     assert "ScrollCodec" in res.stdout
-    assert library_version() == "2.0.0"
+    assert library_version() == "2.1.0"
 
 
 def test_python_lossless_bit_exact_and_edge_cases() -> None:
@@ -70,7 +71,7 @@ def test_python_lossless_bit_exact_and_edge_cases() -> None:
     enc_z = codec.encode(zeros)
     assert len(enc_z) <= 20
     info = inspect_frame(enc_z)
-    assert info.version == 1 and info.mode == MODE_LOSSLESS and info.chunk_dim == CHUNK_DIM
+    assert info.version == 2 and info.mode == MODE_LOSSLESS and info.chunk_dim == CHUNK_DIM
     assert np.array_equal(codec.decode(enc_z), zeros)
 
     # 2. Constant non-zero
@@ -109,9 +110,32 @@ def test_python_lossy_lbt32_and_dct32_fidelity() -> None:
         assert psnr >= 35.0, f"{mode} PSNR too low: {psnr:.2f}"
 
         info = inspect_frame(enc)
-        assert info.chunk_dim == 128
+        assert info.version == 2 and info.chunk_dim == 128
         if mode == "lbt32":
             assert info.mode == MODE_LBT32
+
+
+def test_python_batch_prefetch_decode() -> None:
+    vols = [_make_scroll_chunk(1000 + i, masked_corner=(i % 2 == 0)) for i in range(4)]
+    c_ll = ScrollCodec(mode="lossless")
+    c_lbt = ScrollCodec(mode="lbt32", q=8.0)
+    frames = [c_ll.encode(vols[0]), c_lbt.encode(vols[1]), c_ll.encode(vols[2]), c_lbt.encode(vols[3])]
+
+    for nt in (1, 4):
+        decs = decode_batch_128(frames, num_threads=nt)
+        assert len(decs) == 4
+        assert np.array_equal(decs[0], vols[0])
+        assert np.array_equal(decs[2], vols[2])
+        assert np.array_equal(decs[1], c_lbt.decode(frames[1]))
+        assert np.array_equal(decs[3], c_lbt.decode(frames[3]))
+
+    # Corrupt one frame in batch -> must raise ScrollCodecError
+    bad_frames = list(frames)
+    corrupted = bytearray(frames[1])
+    corrupted[len(corrupted) // 2] ^= 0xFF
+    bad_frames[1] = bytes(corrupted)
+    with pytest.raises(ScrollCodecError):
+        decode_batch_128(bad_frames, num_threads=2)
 
 
 def test_corrupt_truncated_and_bad_frames_rejected() -> None:

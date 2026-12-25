@@ -2,10 +2,16 @@
 #define SCROLLCODEC_C_H
 
 /*
- * ScrollCodec (SC3D) — Stable, Thread-Safe C ABI (v2.0.0)
+ * ScrollCodec (SC3D) — Stable, Thread-Safe C ABI (v2.1.0)
  *
  * Independently decodable 128^3 uint8 volumetric CT codec for the
- * Vesuvius Challenge (Zarr v3 sharding_indexed / VC3D / Python ctypes).
+ * Vesuvius Challenge (Zarr v3 sharding_indexed / VC3D vc_reader / Python ctypes).
+ *
+ * Wire format compatibility:
+ *   - Encodes SC3D wire version 2 for Lossless (4-slice 8-lane wavefront 24-tap OLS),
+ *     LossyDCT32, and LossyLBT32 (anisotropic axis-permutation RDOQ + MMSE centroids +
+ *     10-bit branchless rANS + SIMD sparse 3D IDCT / L2-streaming LBT).
+ *   - Decodes BOTH SC3D wire version 1 (v2.0.0) and version 2 (v2.1.0) seamlessly.
  *
  * Guarantees:
  *   - Strict zero cross-chunk dependency: decoding chunk i reads ONLY chunk i's
@@ -41,9 +47,9 @@ extern "C" {
 #endif
 
 #define SCROLLCODEC_VERSION_MAJOR 2u
-#define SCROLLCODEC_VERSION_MINOR 0u
+#define SCROLLCODEC_VERSION_MINOR 1u
 #define SCROLLCODEC_VERSION_PATCH 0u
-#define SCROLLCODEC_VERSION_STRING "2.0.0"
+#define SCROLLCODEC_VERSION_STRING "2.1.0"
 
 #define SCROLLCODEC_CHUNK_DIM 128u
 #define SCROLLCODEC_CHUNK_VOXELS 2097152u /* 128 * 128 * 128 bytes (2 MiB) */
@@ -94,7 +100,7 @@ SCROLLCODEC_API const char *scrollcodec_strerror(int status);
 
 /*
  * Inspect a compressed SC3D frame header without decompressing the volume.
- * Verifies magic ("SC3D"), version (1), mode (0..4), chunk_dim (128), and
+ * Verifies magic ("SC3D"), version (1 or 2), mode (0..4), chunk_dim (128), and
  * optionally validates payload FNV-1a checksum when verify_checksum != 0.
  */
 SCROLLCODEC_API int scrollcodec_inspect_frame(
@@ -144,6 +150,40 @@ SCROLLCODEC_API int scrollcodec_decode_128(
     size_t frame_len,
     uint8_t *dst_voxels,
     size_t dst_cap);
+
+/*
+ * Multi-threaded batch decode for parallel VC3D ChunkCache / Zarr v3 shard prefetch.
+ * Decodes `n_chunks` independent SC3D frames into caller-owned 128^3 output buffers
+ * using up to `num_threads` worker threads (0 = auto hardware concurrency).
+ *
+ * If `out_statuses` is non-NULL, out_statuses[i] receives the exact scrollcodec_status_t
+ * for chunk i. Returns SCROLLCODEC_OK iff all chunks succeed, else the lowest-index error.
+ */
+SCROLLCODEC_API int scrollcodec_decode_batch_128(
+    const uint8_t * const *frames,
+    const size_t *frame_lens,
+    uint8_t * const *dst_chunks,
+    size_t n_chunks,
+    uint32_t num_threads,
+    int *out_statuses);
+
+/*
+ * Multi-threaded batch encode for parallel Zarr v3 shard ingestion.
+ * Encodes `n_chunks` independent 128^3 uint8 chunks into caller-owned output buffers.
+ * `out_lens[i]` receives the encoded byte count (or required capacity on BUFFER_TOO_SMALL).
+ * If `out_statuses` is non-NULL, out_statuses[i] receives each chunk's status.
+ * Returns SCROLLCODEC_OK iff all chunks succeed, else the lowest-index error.
+ */
+SCROLLCODEC_API int scrollcodec_encode_batch_128(
+    const uint8_t * const *src_chunks,
+    uint8_t mode,
+    float q,
+    uint8_t * const *dst_bufs,
+    const size_t *dst_caps,
+    size_t *out_lens,
+    size_t n_chunks,
+    uint32_t num_threads,
+    int *out_statuses);
 
 /* Backwards-compatible v1 C ABI shims */
 SCROLLCODEC_API int sc_encode_chunk(

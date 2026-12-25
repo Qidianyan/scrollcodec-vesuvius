@@ -46,18 +46,22 @@ inline uint32_t fnv1a_32(const uint8_t *data, size_t len) noexcept {
 
 inline bool encode_chunk(const uint8_t *src, CodecMode mode, float q, std::vector<uint8_t> &frame) {
     std::vector<uint8_t> payload;
+    uint8_t wire_ver = 1;
     bool ok = false;
     if (mode == CodecMode::Lossless || q <= 0.0f) {
         mode = CodecMode::Lossless;
-        ok = lossless_encode_payload(src, payload);
+        wire_ver = 2;
+        ok = lossless_encode_payload_v2(src, payload);
     } else if (mode == CodecMode::LossyW97) {
         ok = lossy_w97_encode_payload(src, q, payload);
     } else if (mode == CodecMode::LossyADCT) {
         ok = lossy_adct_encode_payload(src, q, payload);
     } else if (mode == CodecMode::LossyDCT32) {
-        ok = lossy_dct32_encode_payload(src, q, false, payload);
+        wire_ver = 2;
+        ok = lossy_dct32_encode_payload_v2(src, q, false, payload);
     } else if (mode == CodecMode::LossyLBT32) {
-        ok = lossy_dct32_encode_payload(src, q, true, payload);
+        wire_ver = 2;
+        ok = lossy_dct32_encode_payload_v2(src, q, true, payload);
     }
     if (!ok) return false;
 
@@ -66,6 +70,7 @@ inline bool encode_chunk(const uint8_t *src, CodecMode mode, float q, std::vecto
     // Lossless RAW passthrough (12 + 1 + 2,097,152 = 2,097,165 bytes <= max_encoded_size).
     if (mode != CodecMode::Lossless && payload.size() > kChunkVoxels + 1u) {
         mode = CodecMode::Lossless;
+        wire_ver = 1;
         payload.clear();
         payload.reserve(kChunkVoxels + 1u);
         payload.push_back(0x01u);
@@ -78,7 +83,7 @@ inline bool encode_chunk(const uint8_t *src, CodecMode mode, float q, std::vecto
     frame.push_back('C');
     frame.push_back('3');
     frame.push_back('D');
-    frame.push_back(1); // version
+    frame.push_back(wire_ver);
     frame.push_back(static_cast<uint8_t>(mode));
     put_u16(frame, static_cast<uint16_t>(kChunkDim));
     put_u32(frame, fnv1a_32(payload.data(), payload.size()));
@@ -109,7 +114,7 @@ inline DecodeStatus inspect_frame(const uint8_t *frame, size_t len, bool verify_
     if (frame[0] != 'S' || frame[1] != 'C' || frame[2] != '3' || frame[3] != 'D') {
         return DecodeStatus::InvalidHeader;
     }
-    if (frame[4] != 1) return DecodeStatus::UnsupportedVersion;
+    if (frame[4] != 1 && frame[4] != 2) return DecodeStatus::UnsupportedVersion;
     const uint8_t mode_u8 = frame[5];
     if (mode_u8 > static_cast<uint8_t>(CodecMode::LossyLBT32)) {
         return DecodeStatus::InvalidMode;
@@ -148,14 +153,20 @@ inline DecodeStatus decode_chunk_ex(const uint8_t *frame, size_t len, uint8_t *d
 
     bool ok = false;
     if (info.mode == static_cast<uint8_t>(CodecMode::Lossless)) {
-        ok = lossless_decode_payload(payload, payload_len, dst);
+        ok = (info.version == 2)
+                 ? lossless_decode_payload_v2(payload, payload_len, dst)
+                 : lossless_decode_payload(payload, payload_len, dst);
     } else if (info.mode == static_cast<uint8_t>(CodecMode::LossyW97)) {
+        if (info.version != 1) return DecodeStatus::UnsupportedVersion;
         ok = lossy_w97_decode_payload(payload, payload_len, dst);
     } else if (info.mode == static_cast<uint8_t>(CodecMode::LossyADCT)) {
+        if (info.version != 1) return DecodeStatus::UnsupportedVersion;
         ok = lossy_adct_decode_payload(payload, payload_len, dst);
     } else if (info.mode == static_cast<uint8_t>(CodecMode::LossyDCT32) ||
                info.mode == static_cast<uint8_t>(CodecMode::LossyLBT32)) {
-        ok = lossy_dct32_decode_payload(payload, payload_len, dst);
+        ok = (info.version == 2)
+                 ? lossy_dct32_decode_payload_v2(payload, payload_len, dst)
+                 : lossy_dct32_decode_payload(payload, payload_len, dst);
     } else {
         return DecodeStatus::InvalidMode;
     }

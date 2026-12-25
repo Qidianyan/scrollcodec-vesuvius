@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(scrollcodec VERSION 2.0.0 LANGUAGES C CXX)
+project(scrollcodec VERSION 2.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -48,7 +48,7 @@ target_include_directories(scrollcodec_shared
         ${ZSTD_INCLUDE_DIRS}
 )
 target_link_directories(scrollcodec_shared PUBLIC ${ZSTD_LIBRARY_DIRS})
-target_link_libraries(scrollcodec_shared PRIVATE ${ZSTD_LIBRARIES} m)
+target_link_libraries(scrollcodec_shared PRIVATE Threads::Threads ${ZSTD_LIBRARIES} m)
 target_compile_options(scrollcodec_shared PRIVATE ${SCROLLCODEC_OPT_FLAGS} -Wall -Wextra)
 
 # Static C ABI library for direct CMake embedding (e.g., VC3D add_subdirectory)
@@ -63,7 +63,7 @@ target_include_directories(scrollcodec_static
         ${ZSTD_INCLUDE_DIRS}
 )
 target_link_directories(scrollcodec_static PUBLIC ${ZSTD_LIBRARY_DIRS})
-target_link_libraries(scrollcodec_static PUBLIC ${ZSTD_LIBRARIES} m)
+target_link_libraries(scrollcodec_static PUBLIC Threads::Threads ${ZSTD_LIBRARIES} m)
 target_compile_options(scrollcodec_static PRIVATE ${SCROLLCODEC_OPT_FLAGS} -Wall -Wextra)
 
 if(SCROLLCODEC_BUILD_CLI)
@@ -73,7 +73,7 @@ if(SCROLLCODEC_BUILD_CLI)
     add_executable(scrollcodec src/main.cpp)
     target_include_directories(scrollcodec PRIVATE include ${ZSTD_INCLUDE_DIRS})
     target_link_directories(scrollcodec PRIVATE ${ZSTD_LIBRARY_DIRS})
-    target_link_libraries(scrollcodec PRIVATE volcomp_ref ${ZSTD_LIBRARIES} m)
+    target_link_libraries(scrollcodec PRIVATE volcomp_ref Threads::Threads ${ZSTD_LIBRARIES} m)
     target_compile_options(scrollcodec PRIVATE ${SCROLLCODEC_OPT_FLAGS} -Wall -Wextra)
 endif()
 

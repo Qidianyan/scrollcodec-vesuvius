@@ -1,0 +1,218 @@
+diff --git a/vc_reader/CMakeLists.txt b/vc_reader/CMakeLists.txt
+index 571d477..d261a73 100644
+--- a/vc_reader/CMakeLists.txt
++++ b/vc_reader/CMakeLists.txt
+@@ -45,6 +45,9 @@ endif()
+ find_package(nlohmann_json CONFIG REQUIRED)
+ include(cmake/NativeTargets.cmake)
+ add_subdirectory(third_party/volcomp)
++set(SCROLLCODEC_BUILD_TESTS OFF CACHE BOOL "" FORCE)
++set(SCROLLCODEC_BUILD_CLI OFF CACHE BOOL "" FORCE)
++add_subdirectory(third_party/scrollcodec)
+ find_package(CURL 7.65 REQUIRED)
+ find_package(ZLIB REQUIRED)
+ find_package(SQLite3 3.24 REQUIRED)
+diff --git a/vc_reader/cmake/NativeReader.cmake b/vc_reader/cmake/NativeReader.cmake
+index 9a866ce..d66fa74 100644
+--- a/vc_reader/cmake/NativeReader.cmake
++++ b/vc_reader/cmake/NativeReader.cmake
+@@ -102,7 +102,7 @@ target_include_directories(vc_reader_native PUBLIC
+     $<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/../include>
+     $<INSTALL_INTERFACE:include>)
+ target_link_libraries(vc_reader_native PUBLIC vc_reader::thinning vc_reader::headers CURL::libcurl PkgConfig::BLOSC PkgConfig::BLOSC2 PkgConfig::ZSTD PkgConfig::LZ4
+-    SQLite::SQLite3 vc_delta3d::vc_delta3d ZLIB::ZLIB vc_reader::volcomp vc_reader::sftp Threads::Threads nlohmann_json::nlohmann_json
++    SQLite::SQLite3 vc_delta3d::vc_delta3d ZLIB::ZLIB vc_reader::volcomp scrollcodec_static vc_reader::sftp Threads::Threads nlohmann_json::nlohmann_json
+     PRIVATE vc_reader::catalog TIFF::TIFF PNG::PNG JPEG::JPEG)
+ 
+ 
+diff --git a/vc_reader/include/vc_reader/zarr_write.hpp b/vc_reader/include/vc_reader/zarr_write.hpp
+index 77f7f80..647a1de 100644
+--- a/vc_reader/include/vc_reader/zarr_write.hpp
++++ b/vc_reader/include/vc_reader/zarr_write.hpp
+@@ -76,7 +76,7 @@ void createObjectArray(const std::filesystem::path& path, const Index& shape, co
+ // ---- codecs on plain bytes -------------------------------------------------------------
+ 
+ // `data` encoded by a numcodecs compressor config ({"id": "blosc", "cname": ...}; null copies),
+-// as a chunk of `itemsize`-byte elements. `shape` is only read by vc-delta3d and volcomp. vc-delta3d
++// as a chunk of `itemsize`-byte elements. `shape` is only read by vc-delta3d, volcomp, and scrollcodec. vc-delta3d
+ // stores 3-D shapes, and 4-D ones when the config has a "channel_axis" of "first" or "last".
+ // vc-delta3d reads an optional "predictor" (CreateOptions::delta3dPredictor).
+ std::vector<std::uint8_t> compressBytes(const Json& compressor, std::span<const std::uint8_t> data, std::size_t itemsize = 1,
+@@ -92,10 +92,11 @@ std::vector<std::uint8_t> decompressZstdFrame(std::span<const std::uint8_t> data
+ struct CreateOptions {
+     Index shape, chunks;
+     std::string dtype = "|u1";       // numpy typestr: |u1, <u2, <f4, ...
+-    std::string compressor = "blosc";  // "" or "none", blosc, zstd, zlib, gzip, lz4, vc-delta3d, volcomp
+-    // blosc clevel, zstd/zlib/gzip level, lz4 acceleration; volcomp's quantiser step q
+-    // (0 lossless). Values <= 0 choose the codec default (blosc 3, zstd 3, volcomp q 8).
++    std::string compressor = "blosc";  // "" or "none", blosc, zstd, zlib, gzip, lz4, vc-delta3d, volcomp, scrollcodec
++    // blosc clevel, zstd/zlib/gzip level, lz4 acceleration; volcomp/scrollcodec quantiser step q
++    // (0 lossless). Values <= 0 choose the codec default (blosc 3, zstd 3, volcomp/scrollcodec q 8).
+     int level = -1;
++    std::string scrollcodecMode = "lbt32";  // scrollcodec: "lbt32" (default), "dct32", or "lossless"
+     std::string cname = "lz4";  // blosc inner codec: lz4, zstd, zlib, ...
+     int shuffle = 1;            // blosc: 0 none, 1 byte, 2 bit
+     std::string channelAxis;    // vc-delta3d, 4-D chunks: "first" (CZYX, also if empty) or "last" (ZYXC)
+diff --git a/vc_reader/src/cpp/codecs.hpp b/vc_reader/src/cpp/codecs.hpp
+index 20a9eaa..eb87305 100644
+--- a/vc_reader/src/cpp/codecs.hpp
++++ b/vc_reader/src/cpp/codecs.hpp
+@@ -1,4 +1,4 @@
+-// Chunk codecs implemented in C++: raw, blosc, zstd, zlib/gzip, LZ4, LZW, vc-delta3d and volcomp.
++// Chunk codecs implemented in C++: raw, blosc, zstd, zlib/gzip, LZ4, LZW, vc-delta3d, volcomp and scrollcodec.
+ // Every codec but LZW also encodes (Zarr writes and disk caches). The packbits filter goes
+ // in front of any of them.
+ #pragma once
+@@ -8,6 +8,7 @@
+ 
+ #include <blosc.h>
+ #include <lz4.h>
++#include <scrollcodec_c.h>
+ #include <volcomp_lib.h>
+ #include <zlib.h>
+ #include <zstd.h>
+@@ -28,7 +29,7 @@
+ 
+ namespace vcr {
+ 
+-enum class Codec { Raw, Blosc, Zstd, Zlib, Gzip, Lz4, Lzw, Delta3d, Volcomp };
++enum class Codec { Raw, Blosc, Zstd, Zlib, Gzip, Lz4, Lzw, Delta3d, Volcomp, ScrollCodec };
+ 
+ inline Codec parse_codec(const std::string& id)
+ {
+@@ -50,6 +51,8 @@ inline Codec parse_codec(const std::string& id)
+         return Codec::Delta3d;
+     if (id == "volcomp")
+         return Codec::Volcomp;
++    if (id == "scrollcodec")
++        return Codec::ScrollCodec;
+     throw std::invalid_argument("C++ reader does not support codec '" + id + "'");
+ }
+ 
+@@ -148,6 +151,14 @@ inline void decode(Codec codec, const std::uint8_t* src, std::size_t n, std::uin
+             throw std::runtime_error(std::string("volcomp decode failed: ") + volcomp_lib_status_string(status));
+         return;
+     }
++    case Codec::ScrollCodec: {
++        if (dst_n != SCROLLCODEC_CHUNK_VOXELS)
++            throw std::runtime_error("scrollcodec chunks are 128^3 uint8, not " + std::to_string(dst_n) + " bytes");
++        const int status = scrollcodec_decode_128(src, n, dst, dst_n);
++        if (status != SCROLLCODEC_OK)
++            throw std::runtime_error(std::string("scrollcodec decode failed: ") + scrollcodec_strerror(status));
++        return;
++    }
+     case Codec::Delta3d:
+         if (!vc_delta3d::decompressInto(std::span(reinterpret_cast<const std::byte*>(src), n),
+                                         std::span(reinterpret_cast<std::byte*>(dst), dst_n)))
+@@ -198,7 +209,8 @@ struct EncodeOptions {
+     int level = -1;             // blosc clevel; zstd/zlib/gzip level; lz4 acceleration (-1: codec default)
+     int shuffle = 1;            // blosc
+     int blocksize = 0;          // blosc
+-    float q = 8.0f;             // volcomp quantiser step (0: lossless)
++    float q = 8.0f;             // volcomp / scrollcodec quantiser step (0: lossless)
++    std::string mode = "lbt32"; // scrollcodec mode ("lbt32", "dct32", or "lossless")
+     bool checksum = false;     // zstd frame checksum
+     std::string predictor = "fast";  // vc-delta3d encoder predictor (delta3d_predictor)
+     std::string channel_axis;   // vc-delta3d: "first" (CZYX) or "last" (ZYXC) for 4-D chunks, "" for 3-D ones
+@@ -311,6 +323,30 @@ inline std::vector<std::uint8_t> encode(Codec codec, const EncodeOptions& o, con
+         out.shrink_to_fit();  // the bound is ~14 MiB; chunks are usually 20-200 KiB
+         return out;
+     }
++    case Codec::ScrollCodec: {
++        if (n != SCROLLCODEC_CHUNK_VOXELS || itemsize != 1)
++            throw std::invalid_argument("scrollcodec stores 128^3 uint8 chunks");
++        std::uint8_t sc_mode = SCROLLCODEC_MODE_LOSSY_LBT32;
++        float sc_q = o.q;
++        if (o.mode == "lossless" || o.mode == "ll" || sc_q == 0.0f) {
++            sc_mode = SCROLLCODEC_MODE_LOSSLESS;
++            sc_q = 0.0f;
++        } else if (o.mode == "dct32") {
++            sc_mode = SCROLLCODEC_MODE_LOSSY_DCT32;
++        } else if (o.mode == "lbt32" || o.mode == "lossy" || o.mode.empty()) {
++            sc_mode = SCROLLCODEC_MODE_LOSSY_LBT32;
++        } else {
++            throw std::invalid_argument("unsupported scrollcodec mode '" + o.mode + "'");
++        }
++        out.resize(scrollcodec_max_encoded_size());
++        std::size_t written = 0;
++        const int status = scrollcodec_encode_128(src, n, sc_mode, sc_q, out.data(), out.size(), &written);
++        if (status != SCROLLCODEC_OK)
++            throw std::runtime_error(std::string("scrollcodec encode failed: ") + scrollcodec_strerror(status));
++        out.resize(written);
++        out.shrink_to_fit();
++        return out;
++    }
+     }
+     throw std::invalid_argument("unknown codec");
+ }
+diff --git a/vc_reader/src/cpp/zarr/format.hpp b/vc_reader/src/cpp/zarr/format.hpp
+index 00753c7..a4fd23d 100644
+--- a/vc_reader/src/cpp/zarr/format.hpp
++++ b/vc_reader/src/cpp/zarr/format.hpp
+@@ -24,5 +24,5 @@ inline const std::map<std::string, std::string> v3Types{
+ inline const std::map<std::string, std::string> v3Compressors{
+     {"blosc", "blosc"}, {"zstd", "zstd"}, {"gzip", "gzip"},
+     {"numcodecs.zlib", "zlib"}, {"numcodecs.lz4", "lz4"},
+-    {"vc-delta3d", "vc-delta3d"}, {"volcomp", "volcomp"}};
++    {"vc-delta3d", "vc-delta3d"}, {"volcomp", "volcomp"}, {"scrollcodec", "scrollcodec"}};
+ }  // namespace vcr::zarr::detail
+diff --git a/vc_reader/src/cpp/zarr/meta.cpp b/vc_reader/src/cpp/zarr/meta.cpp
+index 98ff609..84099cf 100644
+--- a/vc_reader/src/cpp/zarr/meta.cpp
++++ b/vc_reader/src/cpp/zarr/meta.cpp
+@@ -18,7 +18,7 @@ const std::map<std::string, std::string>& supportedCompressors()
+ {
+     static const std::map<std::string, std::string> ids{
+         {"blosc", "blosc"}, {"zstd", "zstd"}, {"zlib", "zlib"}, {"gzip", "gzip"}, {"lz4", "lz4"}, {"lzw", "lzw"},
+-        {"imagecodecs_lzw", "lzw"}, {"vc-delta3d", "vc-delta3d"}, {"volcomp", "volcomp"}};
++        {"imagecodecs_lzw", "lzw"}, {"vc-delta3d", "vc-delta3d"}, {"volcomp", "volcomp"}, {"scrollcodec", "scrollcodec"}};
+     return ids;
+ }
+ 
+diff --git a/vc_reader/src/cpp/zarr/writer.cpp b/vc_reader/src/cpp/zarr/writer.cpp
+index 2bff769..3bb1fab 100644
+--- a/vc_reader/src/cpp/zarr/writer.cpp
++++ b/vc_reader/src/cpp/zarr/writer.cpp
+@@ -87,6 +87,7 @@ EncodeOptions encodeOptions(const Json& compressor)
+     o.shuffle = compressor.value("shuffle", o.shuffle);
+     o.blocksize = compressor.value("blocksize", o.blocksize);
+     o.q = compressor.value("q", o.q);
++    o.mode = compressor.value("mode", o.mode);
+     o.checksum = compressor.value("checksum", false);
+     o.predictor = compressor.value("predictor", o.predictor);
+     if (compressor.value("id", "") == "vc-delta3d")
+@@ -117,6 +118,13 @@ Json compressorConfig(const CreateOptions& options)
+     }
+     if (id == "volcomp")
+         return {{"id", "volcomp"}, {"q", level >= 0 ? double(level) : 8.0}};
++    if (id == "scrollcodec") {
++        const std::string mode = (level == 0 || options.scrollcodecMode == "lossless")
++                                     ? "lossless"
++                                     : (options.scrollcodecMode.empty() ? "lbt32" : options.scrollcodecMode);
++        const double q = (mode == "lossless") ? 0.0 : (level > 0 ? double(level) : 8.0);
++        return {{"id", "scrollcodec"}, {"mode", mode}, {"q", q}};
++    }
+     throw std::invalid_argument("cannot write Zarr chunks compressed with '" + id + "'");
+ }
+ 
+@@ -406,7 +414,10 @@ CreateOptions createOptionsLike(const ArrayMeta& meta)
+     options.packbits = !meta.filters.is_null() && !meta.filters.empty();
+     if (!meta.compressor.is_null()) {
+         const auto encode = encodeOptions(meta.compressor);
+-        options.level = options.compressor == "volcomp" ? int(encode.q) : encode.level;
++        options.level = (options.compressor == "volcomp" || options.compressor == "scrollcodec")
++                            ? int(encode.q)
++                            : encode.level;
++        options.scrollcodecMode = encode.mode;
+         options.cname = encode.cname;
+         options.shuffle = encode.shuffle;
+         options.channelAxis = encode.channel_axis;
+@@ -495,6 +506,8 @@ Writer Writer::create(const fs::path& path, const CreateOptions& options, const
+     const auto codec = parse_chunk_codec(meta.codec());
+     if (codec == Codec::Volcomp && (meta.itemsize() != 1 || meta.chunks != Index{128, 128, 128}))
+         throw std::invalid_argument("volcomp requires uint8 data and 128^3 chunks");
++    if (codec == Codec::ScrollCodec && (meta.itemsize() != 1 || meta.chunks != Index{128, 128, 128}))
++        throw std::invalid_argument("scrollcodec requires uint8 data and 128^3 chunks");
+     if (codec == Codec::Delta3d &&
+         (!delta3d_layout_supported(meta.chunks.size(), encodeOptions(meta.compressor).channel_axis) ||
+          meta.type.kind != 'u' || meta.itemsize() > 2))

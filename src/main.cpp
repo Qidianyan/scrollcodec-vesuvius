@@ -3,6 +3,7 @@
 #include "scrollcodec/scrollcodec.hpp"
 #include "scrollcodec/synth_ct.hpp"
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -14,6 +15,7 @@
 #include <map>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 #if defined(__unix__) || defined(__APPLE__)
 #include <sys/resource.h>
@@ -559,21 +561,147 @@ int cmd_gen_corpus(int argc, char **argv) {
     return 0;
 }
 
+int cmd_bench_batch(int argc, char **argv) {
+    std::string corpus = "heldout";
+    std::string threads_spec = "1,2,4,8";
+    std::string json_out;
+    float q = 8.0f;
+    int reps = 5;
+    for (int i = 2; i < argc; ++i) {
+        std::string a = argv[i];
+        if (a == "--corpus" && i + 1 < argc) corpus = argv[++i];
+        else if (a == "--threads" && i + 1 < argc) threads_spec = argv[++i];
+        else if (a == "--q" && i + 1 < argc) q = std::stof(argv[++i]);
+        else if (a == "--reps" && i + 1 < argc) reps = std::max(1, std::stoi(argv[++i]));
+        else if (a == "--json" && i + 1 < argc) json_out = argv[++i];
+    }
+
+    std::vector<uint32_t> thread_list;
+    {
+        std::stringstream ss(threads_spec);
+        std::string tok;
+        while (std::getline(ss, tok, ',')) {
+            if (!tok.empty()) thread_list.push_back(static_cast<uint32_t>(std::max(1, std::stoi(tok))));
+        }
+    }
+    if (thread_list.empty()) thread_list = {1, 2, 4, 8};
+
+    auto chunks = load_synth_split(corpus);
+    // Replicate chunks to 32 independent chunk frames if corpus is smaller so high thread counts stay saturated
+    const size_t n_batch = std::max<size_t>(chunks.size(), 24);
+
+    struct BatchMode {
+        std::string name;
+        std::function<bool(const uint8_t *, std::vector<uint8_t> &)> enc;
+        std::function<bool(const uint8_t *, size_t, uint8_t *)> dec;
+    };
+    const std::string qtag = format_q_tag(q);
+    std::vector<BatchMode> modes = {
+        {"volcomp-" + qtag,
+            [q](const uint8_t *s, std::vector<uint8_t> &o) { return sc::baseline_volcomp_encode(s, q, o); },
+            [](const uint8_t *s, size_t n, uint8_t *d) { return sc::baseline_volcomp_decode(s, n, d, false); }},
+        {"volcomp-" + qtag + "+deblock",
+            [q](const uint8_t *s, std::vector<uint8_t> &o) { return sc::baseline_volcomp_encode(s, q, o); },
+            [](const uint8_t *s, size_t n, uint8_t *d) { return sc::baseline_volcomp_decode(s, n, d, true); }},
+        {"scrollcodec-lbt32-" + qtag,
+            [q](const uint8_t *s, std::vector<uint8_t> &o) { return sc::encode_chunk(s, sc::CodecMode::LossyLBT32, q, o); },
+            [](const uint8_t *s, size_t n, uint8_t *d) { return sc::decode_chunk(s, n, d); }},
+        {"scrollcodec-dct32-" + qtag,
+            [q](const uint8_t *s, std::vector<uint8_t> &o) { return sc::encode_chunk(s, sc::CodecMode::LossyDCT32, q, o); },
+            [](const uint8_t *s, size_t n, uint8_t *d) { return sc::decode_chunk(s, n, d); }},
+        {"volcomp-q0",
+            [](const uint8_t *s, std::vector<uint8_t> &o) { return sc::baseline_volcomp_encode(s, 0.0f, o); },
+            [](const uint8_t *s, size_t n, uint8_t *d) { return sc::baseline_volcomp_decode(s, n, d, false); }},
+        {"scrollcodec-lossless",
+            [](const uint8_t *s, std::vector<uint8_t> &o) { return sc::encode_chunk(s, sc::CodecMode::Lossless, 0.0f, o); },
+            [](const uint8_t *s, size_t n, uint8_t *d) { return sc::decode_chunk(s, n, d); }},
+    };
+
+    std::vector<std::vector<uint8_t>> dst_pool(n_batch, std::vector<uint8_t>(sc::kChunkVoxels));
+    std::ostringstream jss;
+    jss << "{\n  \"corpus\": \"" << json_escape(corpus) << "\", \"batch_chunks\": " << n_batch
+        << ", \"q\": " << q << ", \"reps\": " << reps << ", \"rows\": [\n";
+    bool first_row = true;
+
+    std::cout << "\n=== ScrollCodec Batch Prefetch Benchmark (" << corpus << ", batch=" << n_batch
+              << " chunks, reps=" << reps << ") ===\n";
+    std::printf("%-24s | %7s | %10s | %10s | %10s\n", "Codec", "Threads", "DecMB/s", "Chunks/s", "ms/batch");
+    std::printf("%s\n", std::string(74, '-').c_str());
+
+    for (const auto &bm : modes) {
+        std::vector<std::vector<uint8_t>> frames(n_batch);
+        for (size_t i = 0; i < n_batch; ++i) {
+            if (!bm.enc(chunks[i % chunks.size()].data.data(), frames[i])) {
+                std::cerr << "Batch encode failed for " << bm.name << "\n";
+                return 2;
+            }
+        }
+        for (uint32_t nt : thread_list) {
+            std::vector<double> times_ms;
+            times_ms.reserve(reps);
+            for (int r = 0; r < reps; ++r) {
+                std::atomic<size_t> next_idx{0};
+                std::atomic<bool> failed{false};
+                auto worker = [&]() {
+                    for (;;) {
+                        size_t i = next_idx.fetch_add(1, std::memory_order_relaxed);
+                        if (i >= n_batch) break;
+                        if (!bm.dec(frames[i].data(), frames[i].size(), dst_pool[i].data())) {
+                            failed.store(true, std::memory_order_relaxed);
+                        }
+                    }
+                };
+                auto t0 = std::chrono::steady_clock::now();
+                if (nt <= 1) {
+                    worker();
+                } else {
+                    std::vector<std::thread> pool;
+                    pool.reserve(nt - 1);
+                    for (uint32_t t = 1; t < nt; ++t) pool.emplace_back(worker);
+                    worker();
+                    for (auto &th : pool) th.join();
+                }
+                auto t1 = std::chrono::steady_clock::now();
+                if (failed.load()) { std::cerr << "Batch decode failed\n"; return 3; }
+                times_ms.push_back(std::chrono::duration<double, std::milli>(t1 - t0).count());
+            }
+            std::sort(times_ms.begin(), times_ms.end());
+            double med_ms = times_ms[times_ms.size() / 2];
+            double mbs = (static_cast<double>(n_batch) * static_cast<double>(sc::kChunkVoxels) / 1e6) / (med_ms / 1e3);
+            double cps = static_cast<double>(n_batch) / (med_ms / 1e3);
+            std::printf("%-24s | %7u | %10.1f | %10.1f | %10.2f\n", bm.name.c_str(), nt, mbs, cps, med_ms);
+            if (!first_row) jss << ",\n";
+            first_row = false;
+            jss << "    {\"codec\": \"" << json_escape(bm.name) << "\", \"threads\": " << nt
+                << ", \"dec_mbs\": " << std::fixed << std::setprecision(2) << mbs
+                << ", \"chunks_per_sec\": " << cps << ", \"batch_ms\": " << med_ms << "}";
+        }
+    }
+    jss << "\n  ]\n}\n";
+    if (!json_out.empty()) {
+        std::ofstream ofs(json_out);
+        ofs << jss.str();
+    }
+    return 0;
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
     if (argc < 2) {
-        std::cout << "ScrollCodec (SC3D v2.0.0) — High-Performance Random-Access 128^3 3D CT Codec\n"
+        std::cout << "ScrollCodec (SC3D v2.1.0) — High-Performance Random-Access 128^3 3D CT Codec\n"
                   << "Commands:\n"
-                  << "  bench      [--dir <chunks_dir>] [--corpus val|heldout] [--q 8] [--reps 3] [--no-ablate] [--lossless|--lossy-only|--lossless-only] [--json <out.json>]\n"
-                  << "  encode     --in <raw|dir> --out <file.sc3d|.scar> [--mode lossless|lbt32|dct32|w97|adct] [--q 8]\n"
-                  << "  decode     --in <file.sc3d|.scar> --out <raw> [--chunk-index i]\n"
-                  << "  verify     --raw <orig.u8> --comp <file.sc3d|.scar> [--lossless] [--chunk-index i]\n"
-                  << "  gen-corpus --out <dir> [--split val|heldout]\n";
+                  << "  bench       [--dir <chunks_dir>] [--corpus val|heldout] [--q 8] [--reps 3] [--no-ablate] [--lossless|--lossy-only|--lossless-only] [--json <out.json>]\n"
+                  << "  bench-batch [--corpus val|heldout] [--q 8] [--threads 1,2,4,8] [--reps 5] [--json <out.json>]\n"
+                  << "  encode      --in <raw|dir> --out <file.sc3d|.scar> [--mode lossless|lbt32|dct32|w97|adct] [--q 8]\n"
+                  << "  decode      --in <file.sc3d|.scar> --out <raw> [--chunk-index i]\n"
+                  << "  verify      --raw <orig.u8> --comp <file.sc3d|.scar> [--lossless] [--chunk-index i]\n"
+                  << "  gen-corpus  --out <dir> [--split val|heldout]\n";
         return 0;
     }
     std::string cmd = argv[1];
     if (cmd == "bench") return cmd_bench(argc, argv);
+    if (cmd == "bench-batch") return cmd_bench_batch(argc, argv);
     if (cmd == "encode") return cmd_encode(argc, argv);
     if (cmd == "decode") return cmd_decode(argc, argv);
     if (cmd == "verify") return cmd_verify(argc, argv);

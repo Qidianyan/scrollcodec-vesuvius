@@ -35,10 +35,10 @@ $(BUILD)/volcomp_wrapper.o: src/volcomp_wrapper.c third_party/volcomp/volcomp.h 
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(BUILD)/scrollcodec: src/main.cpp $(BUILD)/volcomp_wrapper.o include/scrollcodec/*.hpp | $(BUILD)
-	$(CXX) $(CXXFLAGS) src/main.cpp $(BUILD)/volcomp_wrapper.o -o $@ $(ZSTD_LIBS) -lm
+	$(CXX) $(CXXFLAGS) src/main.cpp $(BUILD)/volcomp_wrapper.o -o $@ -lpthread $(ZSTD_LIBS) -lm
 
 $(BUILD)/$(SHLIB): src/c_api.cpp include/scrollcodec_c.h include/scrollcodec/*.hpp | $(BUILD)
-	$(CXX) $(CXXFLAGS) -fPIC -fvisibility=hidden $(SHFLAGS) src/c_api.cpp -o $@ $(ZSTD_LIBS) -lm $(SONAME_LINK)
+	$(CXX) $(CXXFLAGS) -fPIC -fvisibility=hidden $(SHFLAGS) src/c_api.cpp -o $@ -lpthread $(ZSTD_LIBS) -lm $(SONAME_LINK)
 
 $(BUILD)/scrollcodec_tests: tests/test_scrollcodec_cpp.cpp $(BUILD)/$(SHLIB) include/scrollcodec_c.h include/scrollcodec/*.hpp | $(BUILD)
 	$(CXX) -O2 -std=c++20 -Wall -Wextra -Iinclude $(ZSTD_CFLAGS) tests/test_scrollcodec_cpp.cpp $(BUILD)/$(SHLIB) $(RPATH_FLAG) -lpthread $(ZSTD_LIBS) -lm -o $@

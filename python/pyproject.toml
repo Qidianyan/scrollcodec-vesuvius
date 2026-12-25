@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "scrollcodec-zarr"
-version = "2.0.0"
+version = "2.1.0"
 description = "ScrollCodec (SC3D) Zarr v3 BytesBytesCodec adapter for 128^3 uint8 Vesuvius micro-CT volumes"
 readme = "README.md"
 license = { text = "MIT" }

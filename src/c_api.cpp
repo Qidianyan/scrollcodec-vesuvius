@@ -3,10 +3,13 @@
 #endif
 #include "scrollcodec_c.h"
 #include "scrollcodec/scrollcodec.hpp"
+#include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <thread>
 #include <vector>
 
 extern "C" {
@@ -110,6 +113,110 @@ int scrollcodec_decode_128(const uint8_t *frame,
     try {
         sc::DecodeStatus st = sc::decode_chunk_ex(frame, frame_len, dst_voxels);
         return static_cast<int>(st);
+    } catch (...) {
+        return SCROLLCODEC_ERR_INTERNAL;
+    }
+}
+
+int scrollcodec_decode_batch_128(const uint8_t * const *frames,
+                                 const size_t *frame_lens,
+                                 uint8_t * const *dst_chunks,
+                                 size_t n_chunks,
+                                 uint32_t num_threads,
+                                 int *out_statuses) {
+    if (n_chunks == 0) return SCROLLCODEC_OK;
+    if (!frames || !frame_lens || !dst_chunks) return SCROLLCODEC_ERR_NULL_ARG;
+
+    try {
+        std::vector<int> local_status(n_chunks, SCROLLCODEC_OK);
+        int *statuses = out_statuses ? out_statuses : local_status.data();
+
+        uint32_t hw = std::thread::hardware_concurrency();
+        if (hw == 0) hw = 1;
+        uint32_t workers = (num_threads == 0) ? hw : num_threads;
+        if (workers > n_chunks) workers = static_cast<uint32_t>(n_chunks);
+
+        auto run_one = [&](size_t i) {
+            statuses[i] = scrollcodec_decode_128(
+                frames[i], frame_lens[i], dst_chunks[i], sc::kChunkVoxels);
+        };
+
+        if (workers <= 1) {
+            for (size_t i = 0; i < n_chunks; ++i) run_one(i);
+        } else {
+            std::atomic<size_t> next_idx{0};
+            auto worker_fn = [&]() {
+                for (;;) {
+                    size_t i = next_idx.fetch_add(1, std::memory_order_relaxed);
+                    if (i >= n_chunks) break;
+                    run_one(i);
+                }
+            };
+            std::vector<std::thread> pool;
+            pool.reserve(workers - 1);
+            for (uint32_t t = 1; t < workers; ++t) pool.emplace_back(worker_fn);
+            worker_fn();
+            for (auto &th : pool) th.join();
+        }
+
+        for (size_t i = 0; i < n_chunks; ++i) {
+            if (statuses[i] != SCROLLCODEC_OK) return statuses[i];
+        }
+        return SCROLLCODEC_OK;
+    } catch (...) {
+        return SCROLLCODEC_ERR_INTERNAL;
+    }
+}
+
+int scrollcodec_encode_batch_128(const uint8_t * const *src_chunks,
+                                 uint8_t mode,
+                                 float q,
+                                 uint8_t * const *dst_bufs,
+                                 const size_t *dst_caps,
+                                 size_t *out_lens,
+                                 size_t n_chunks,
+                                 uint32_t num_threads,
+                                 int *out_statuses) {
+    if (n_chunks == 0) return SCROLLCODEC_OK;
+    if (!src_chunks || !dst_bufs || !dst_caps || !out_lens) return SCROLLCODEC_ERR_NULL_ARG;
+
+    try {
+        std::vector<int> local_status(n_chunks, SCROLLCODEC_OK);
+        int *statuses = out_statuses ? out_statuses : local_status.data();
+
+        uint32_t hw = std::thread::hardware_concurrency();
+        if (hw == 0) hw = 1;
+        uint32_t workers = (num_threads == 0) ? hw : num_threads;
+        if (workers > n_chunks) workers = static_cast<uint32_t>(n_chunks);
+
+        auto run_one = [&](size_t i) {
+            statuses[i] = scrollcodec_encode_128(
+                src_chunks[i], sc::kChunkVoxels, mode, q,
+                dst_bufs[i], dst_caps[i], &out_lens[i]);
+        };
+
+        if (workers <= 1) {
+            for (size_t i = 0; i < n_chunks; ++i) run_one(i);
+        } else {
+            std::atomic<size_t> next_idx{0};
+            auto worker_fn = [&]() {
+                for (;;) {
+                    size_t i = next_idx.fetch_add(1, std::memory_order_relaxed);
+                    if (i >= n_chunks) break;
+                    run_one(i);
+                }
+            };
+            std::vector<std::thread> pool;
+            pool.reserve(workers - 1);
+            for (uint32_t t = 1; t < workers; ++t) pool.emplace_back(worker_fn);
+            worker_fn();
+            for (auto &th : pool) th.join();
+        }
+
+        for (size_t i = 0; i < n_chunks; ++i) {
+            if (statuses[i] != SCROLLCODEC_OK) return statuses[i];
+        }
+        return SCROLLCODEC_OK;
     } catch (...) {
         return SCROLLCODEC_ERR_INTERNAL;
     }

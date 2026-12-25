@@ -31,7 +31,7 @@ struct ScrollCodecParams {
 // Parse mode string ("lossless", "lbt32", "lossy", "dct32") from Zarr v3 metadata.
 ScrollCodecMode parse_scrollcodec_mode(std::string_view mode_str);
 
-// Fast O(1) magic check ("SC3D" v1, 128^3) without full decode.
+// Fast O(1) magic check ("SC3D" v1 or v2, 128^3) without full decode.
 bool is_scrollcodec_frame(std::span<const std::byte> data) noexcept;
 
 // Encode a 128^3 uint8 chunk (2,097,152 bytes) into a self-contained SC3D frame.
@@ -48,5 +48,11 @@ std::vector<std::byte> scrollcodec_decode(
 void scrollcodec_decode_into(
     std::span<const std::byte> input,
     std::span<std::byte> output);
+
+// Multi-threaded batch zero-copy decode for parallel ChunkCache / vc_reader prefetch.
+void scrollcodec_decode_batch_into(
+    std::span<const std::span<const std::byte>> inputs,
+    std::span<const std::span<std::byte>> outputs,
+    std::uint32_t num_threads = 0);
 
 } // namespace utils

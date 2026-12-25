@@ -1,4 +1,4 @@
-"""ScrollCodec (SC3D v2.0.0) Python & Zarr v3 Codec Package."""
+"""ScrollCodec (SC3D v2.1.0) Python & Zarr v3 Codec Package."""
 
 from ._ffi import (
     CHUNK_DIM,
@@ -16,11 +16,11 @@ from ._ffi import (
     library_version,
     load_library,
 )
-from .codec import ScrollCodec, decode_128, encode_128
+from .codec import ScrollCodec, decode_128, decode_batch_128, encode_128
 from .sharded_store import ByteRangeRead, ZarrV3ShardedStore, crc32c
 from .zarr_v3 import HAS_ZARR_V3, ScrollCodecZarrV3
 
-__version__ = "2.0.0"
+__version__ = "2.1.0"
 
 __all__ = [
     "CHUNK_DIM",
@@ -45,4 +45,5 @@ __all__ = [
     "load_library",
     "encode_128",
     "decode_128",
+    "decode_batch_128",
 ]

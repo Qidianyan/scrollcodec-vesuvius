@@ -1,42 +1,39 @@
-# VC3D (`ScrollPrize/villa`) 15-Minute Integration Guide
+# VC3D (`ScrollPrize/villa`) Drop-In Integration Guide
 
-This directory contains a drop-in C++20 codec shim and unified patch to register **ScrollCodec (`"scrollcodec"` / `SC3D`)** directly inside Volume Cartographer 3D (`ScrollPrize/villa/volume-cartographer`), mirroring the exact `volcomp` integration architecture introduced in `ScrollPrize/villa` PR #1704.
+This directory provides **zero-drift** C++20 integration for registering **ScrollCodec (`"scrollcodec"` / `SC3D v2.1.0`)** directly inside Volume Cartographer 3D (`ScrollPrize/villa`):
+
+- **Current upstream (`ScrollPrize/villa@54e1f07`, post-PR #2440 `vc_reader`)**: [`vc_reader_scrollcodec.patch`](vc_reader_scrollcodec.patch) — verified with `git apply --check --verbose` (0 fuzz, 0 offset; 7 files, +64 / -11 lines) directly against `ScrollPrize/villa@54e1f07` (`vc_reader/src/cpp/codecs.hpp`, `vc_reader/src/cpp/zarr/{format.hpp,meta.cpp,writer.cpp}`, `vc_reader/include/vc_reader/zarr_write.hpp`, `vc_reader/CMakeLists.txt`, `vc_reader/cmake/NativeReader.cmake`).
+- **Standalone C++20 shim (and pre-PR #2440 branches)**: `utils/{include/utils/scrollcodec_codec.hpp,src/scrollcodec_codec.cpp}` + legacy [`vc3d_scrollcodec.patch`](vc3d_scrollcodec.patch) mirror `utils::volcomp_*` and add multi-threaded `utils::scrollcodec_decode_batch_into(...)`.
 
 ## Why Integration Is Zero-Friction
 
 1. **Identical Chunk Atom & Sharding Layout**: Fixed `128³ uint8` (`2,097,152` bytes) inner chunks inside standard Zarr v3 `sharding_indexed` `1024³` shards (`index_location: "end"`, `crc32c` index checksum).
-2. **Zero-Copy `ChunkCache` Decode**: `utils::scrollcodec_decode_into(encoded_span, cache_slot_span)` writes directly into `ChunkCache`'s pre-allocated 2 MiB voxel buffer without intermediate voxel copies.
-3. **Self-Describing Frames & Zero Global Mutable State**: Each `SC3D` frame carries its own mode (`lossless`, `lbt32`, `dct32`) and FNV-1a payload checksum. Decoding needs **no metadata parameters**, reads **only that chunk's HTTP Range bytes**, and is **100% thread-safe** across concurrent `ZarrChunkFetcher` / `ChunkCache` worker threads.
-4. **Zero-Reencode Persistent Disk Cache**: `ZarrChunkFetcher` persists raw `.sc3d` frames straight to disk (`persistEncodedExtension_ = ".sc3d"`), saving **25.2% more disk/network bytes** than `volcomp q=8` with **higher PSNR/SSIM** and **no post-decode deblocking filter pass required**.
+2. **Zero-Copy `vc_reader` / `ChunkCache` Decode**: `scrollcodec_decode_128(src, n, dst, dst_n)` writes directly into `vc_reader`'s destination buffer without intermediate voxel copies, and `scrollcodec_decode_batch_128(...)` accelerates multi-chunk prefetch across worker threads.
+3. **Self-Describing Frames (v1 + v2 Backwards-Compatible) & Zero Global Mutable State**: Each `SC3D` frame carries its own wire version (`1` or `2`), mode (`lossless`, `lbt32`, `dct32`), and FNV-1a payload checksum. Decoding needs **no metadata parameters**, reads **only that chunk's HTTP Range bytes**, and is **100% thread-safe** across concurrent reader threads.
+4. **Drop-In Parity with `volcomp`**: Strictly smaller payloads (~28–31% smaller than `volcomp q=8`), higher PSNR/SSIM, ~1.5–1.8× faster single-core decode than raw `volcomp q=8` (~2.0–3.5× faster than `volcomp q=8 + deblock`), and no post-decode deblocking filter pass required.
 
 ---
 
-## Step-by-Step Integration (4 Steps, ~15 Minutes)
+## Fast Integration into Live `ScrollPrize/villa@54e1f07` (`vc_reader`, ~5 Minutes)
 
-### 1. Vendor or Submodule `scrollcodec` under `volume-cartographer/libs/scrollcodec`
+### 1. Vendor or Submodule `scrollcodec` under `vc_reader/third_party/scrollcodec`
 ```bash
 git submodule add https://github.com/Qidianyan/scrollcodec-vesuvius.git \
-    volume-cartographer/libs/scrollcodec
+    vc_reader/third_party/scrollcodec
 ```
-*(Or copy `include/`, `src/c_api.cpp`, and `CMakeLists.txt` into `volume-cartographer/libs/scrollcodec/`.)*
 
-### 2. Copy the Drop-In VC3D Utils Shim
+### 2. Apply the Verified Zero-Drift `vc_reader` Patch
 ```bash
-cp volume-cartographer/libs/scrollcodec/integrations/vc3d/utils/include/utils/scrollcodec_codec.hpp \
-   volume-cartographer/utils/include/utils/scrollcodec_codec.hpp
-
-cp volume-cartographer/libs/scrollcodec/integrations/vc3d/utils/src/scrollcodec_codec.cpp \
-   volume-cartographer/utils/src/scrollcodec_codec.cpp
+git apply --check vc_reader/third_party/scrollcodec/integrations/vc3d/vc_reader_scrollcodec.patch
+git apply vc_reader/third_party/scrollcodec/integrations/vc3d/vc_reader_scrollcodec.patch
 ```
+This wires `"scrollcodec"` natively into:
+- `vc_reader/CMakeLists.txt` & `vc_reader/cmake/NativeReader.cmake`: builds `scrollcodec_static` (with tests/CLI disabled) and links it into `vc_reader_native`
+- `vc_reader/src/cpp/codecs.hpp`: adds `Codec::ScrollCodec` encode/decode (`scrollcodec_decode_128` / `scrollcodec_encode_128`)
+- `vc_reader/src/cpp/zarr/format.hpp` & `meta.cpp`: registers `"scrollcodec"` for Zarr v2 and Zarr v3 metadata normalization
+- `vc_reader/include/vc_reader/zarr_write.hpp` & `src/cpp/zarr/writer.cpp`: supports creating & writing Zarr v2/v3 sharded `"scrollcodec"` arrays (`mode`: `"lbt32"` / `"dct32"` / `"lossless"`, `q`)
 
-### 3. Apply the Codec Registration Patch
-Review and merge `vc3d_scrollcodec.patch` (a reference unified diff aligned with `ScrollPrize/villa` PR #1704's structure; verify line offsets against current `main` when merging) into `ScrollPrize/villa`:
-- `volume-cartographer/CMakeLists.txt`: adds `libs/scrollcodec` subdirectory
-- `volume-cartographer/utils/CMakeLists.txt`: compiles `src/scrollcodec_codec.cpp` and links `scrollcodec_static`
-- `volume-cartographer/core/src/VcDataset.cpp`: adds `CompressorId::ScrollCodec`, wires `decompressBytesInto` -> `utils::scrollcodec_decode_into`, parses Zarr v3 `"name": "scrollcodec"` metadata (`mode`, `q`), and adds `"scrollcodec"` to `buildZarrCodecRegistry`
-- `volume-cartographer/core/src/render/ZarrChunkFetcher.cpp`: sets `persistEncodedExtension_ = ".sc3d"`
-
-### 4. Streaming Zarr v3 Metadata Example (`zarr.json`)
+### 3. Streaming Zarr v3 Metadata Example (`zarr.json`)
 Any Zarr v3 sharded volume written with `scrollcodec_zarr` is natively readable by patched VC3D:
 ```json
 {

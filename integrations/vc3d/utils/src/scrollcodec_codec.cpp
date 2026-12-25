@@ -83,4 +83,32 @@ void scrollcodec_decode_into(
     }
 }
 
+void scrollcodec_decode_batch_into(
+    std::span<const std::span<const std::byte>> inputs,
+    std::span<const std::span<std::byte>> outputs,
+    std::uint32_t num_threads) {
+    if (inputs.size() != outputs.size()) {
+        throw std::invalid_argument("scrollcodec_decode_batch_into: input/output count mismatch");
+    }
+    const std::size_t n = inputs.size();
+    if (n == 0) return;
+    std::vector<const uint8_t *> frame_ptrs(n);
+    std::vector<std::size_t> frame_lens(n);
+    std::vector<uint8_t *> dst_ptrs(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        if (outputs[i].size() < SCROLLCODEC_CHUNK_VOXELS) {
+            throw std::invalid_argument("scrollcodec_decode_batch_into: output slab smaller than 128^3");
+        }
+        frame_ptrs[i] = reinterpret_cast<const uint8_t *>(inputs[i].data());
+        frame_lens[i] = inputs[i].size();
+        dst_ptrs[i]   = reinterpret_cast<uint8_t *>(outputs[i].data());
+    }
+    const int rc = scrollcodec_decode_batch_128(
+        frame_ptrs.data(), frame_lens.data(), dst_ptrs.data(), n, num_threads, nullptr);
+    if (rc != SCROLLCODEC_OK) {
+        throw std::runtime_error(
+            std::string("scrollcodec_decode_batch_into failed: ") + scrollcodec_strerror(rc));
+    }
+}
+
 } // namespace utils

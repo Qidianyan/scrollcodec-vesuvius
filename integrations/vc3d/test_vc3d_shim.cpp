@@ -35,11 +35,19 @@ int main() {
     auto dec = utils::scrollcodec_decode(ly, kVol);
     CHECK(dec.size() == kVol);
 
-    // 3. Mode parser check
+    // 3. Multi-threaded batch zero-copy decode (simulating VC3D ChunkCache prefetch)
+    std::vector<std::byte> batch_out0(kVol), batch_out1(kVol);
+    std::vector<std::span<const std::byte>> in_spans = {ll, ly};
+    std::vector<std::span<std::byte>> out_spans = {batch_out0, batch_out1};
+    utils::scrollcodec_decode_batch_into(in_spans, out_spans, 2);
+    CHECK(batch_out0 == raw);
+    CHECK(batch_out1 == dec);
+
+    // 4. Mode parser check
     CHECK(utils::parse_scrollcodec_mode("lossless") == utils::ScrollCodecMode::Lossless);
     CHECK(utils::parse_scrollcodec_mode("lbt32") == utils::ScrollCodecMode::LBT32);
     CHECK(utils::parse_scrollcodec_mode("dct32") == utils::ScrollCodecMode::DCT32);
 
-    std::cout << "[PASS] VC3D C++ codec shim compile + zero-copy decode_into smoke test\n";
+    std::cout << "[PASS] VC3D C++ codec shim compile + zero-copy single & batch decode_into smoke test\n";
     return 0;
 }

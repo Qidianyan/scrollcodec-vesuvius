@@ -1,10 +1,10 @@
-"""Direct NumPy / bytes API for ScrollCodec (SC3D v2.0.0)."""
+"""Direct NumPy / bytes API for ScrollCodec (SC3D v2.1.0)."""
 
 from __future__ import annotations
 
 import ctypes
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, Sequence
 
 import numpy as np
 
@@ -33,7 +33,7 @@ MODE_MAP: dict[str, int] = {
 
 
 class ScrollCodec:
-    """Independently decodable 128^3 uint8 volumetric CT codec (SC3D v1 wire / C ABI v2)."""
+    """Independently decodable 128^3 uint8 volumetric CT codec (SC3D v1/v2 wire / C ABI v2.1)."""
 
     codec_id = "scrollcodec"
 
@@ -111,7 +111,22 @@ class ScrollCodec:
             arr = np.ascontiguousarray(chunk, dtype=np.uint8)
             if arr.size != CHUNK_VOXELS:
                 raise ValueError(f"Expected {CHUNK_VOXELS} uint8 voxels, got {arr.size}")
-            return self.encode_bytes(arr.tobytes())
+            max_out = int(self._lib.scrollcodec_max_encoded_size())
+            dst_buf = (ctypes.c_uint8 * max_out)()
+            out_len = ctypes.c_size_t(0)
+            rc = self._lib.scrollcodec_encode_128(
+                arr.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)),
+                ctypes.c_size_t(CHUNK_VOXELS),
+                ctypes.c_uint8(self.mode_id),
+                ctypes.c_float(self.q),
+                dst_buf,
+                ctypes.c_size_t(max_out),
+                ctypes.byref(out_len),
+            )
+            if rc != STATUS_OK:
+                msg = self._lib.scrollcodec_strerror(rc).decode("ascii", errors="replace")
+                raise ScrollCodecError(rc, msg)
+            return bytes(dst_buf[: out_len.value])
         return self.encode_bytes(chunk)
 
     def decode(self, data: bytes | bytearray | memoryview) -> np.ndarray:
@@ -129,6 +144,47 @@ class ScrollCodec:
             raise ScrollCodecError(rc, msg)
         return dst
 
+    def decode_batch(
+        self,
+        frames: Sequence[bytes | bytearray | memoryview],
+        *,
+        num_threads: int = 0,
+    ) -> list[np.ndarray]:
+        """Multi-threaded parallel batch decode (releases GIL inside C++20 worker pool)."""
+        n = len(frames)
+        if n == 0:
+            return []
+        u8_ptr = ctypes.POINTER(ctypes.c_uint8)
+        raw_keepalive: list[Any] = []
+        src_ptrs = (u8_ptr * n)()
+        src_lens = (ctypes.c_size_t * n)()
+        dst_arrays: list[np.ndarray] = []
+        dst_ptrs = (u8_ptr * n)()
+        statuses = (ctypes.c_int * n)()
+
+        for i, fr in enumerate(frames):
+            b = bytes(fr)
+            c_src = (ctypes.c_uint8 * len(b)).from_buffer_copy(b) if b else (ctypes.c_uint8 * 1)()
+            raw_keepalive.append(c_src)
+            src_ptrs[i] = c_src
+            src_lens[i] = len(b)
+            arr = np.empty((CHUNK_DIM, CHUNK_DIM, CHUNK_DIM), dtype=np.uint8)
+            dst_arrays.append(arr)
+            dst_ptrs[i] = arr.ctypes.data_as(u8_ptr)
+
+        rc = self._lib.scrollcodec_decode_batch_128(
+            src_ptrs,
+            src_lens,
+            dst_ptrs,
+            ctypes.c_size_t(n),
+            ctypes.c_uint32(max(0, int(num_threads))),
+            statuses,
+        )
+        if rc != STATUS_OK:
+            msg = self._lib.scrollcodec_strerror(rc).decode("ascii", errors="replace")
+            raise ScrollCodecError(rc, msg)
+        return dst_arrays
+
 
 def encode_128(
     chunk: np.ndarray | bytes,
@@ -142,3 +198,12 @@ def encode_128(
 
 def decode_128(frame: bytes | bytearray | memoryview, *, lib_path: Optional[Path] = None) -> np.ndarray:
     return ScrollCodec(mode="lossless", lib_path=lib_path).decode(frame)
+
+
+def decode_batch_128(
+    frames: Sequence[bytes | bytearray | memoryview],
+    *,
+    num_threads: int = 0,
+    lib_path: Optional[Path] = None,
+) -> list[np.ndarray]:
+    return ScrollCodec(mode="lossless", lib_path=lib_path).decode_batch(frames, num_threads=num_threads)
